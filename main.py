@@ -37,6 +37,12 @@ SOURCES = [
     ("FEDERAL RESERVE",
      "https://www.federalreserve.gov/feeds/press_all.xml",
      "last_fed.txt"),
+    ("🎬 K-DRAMA / K-POP", "https://www.soompi.com/feed",
+     "last_soompi.txt"),
+    ("🎵 MUSIC / BILLBOARD", "https://www.billboard.com/feed/",
+     "last_billboard.txt"),
+    ("🎤 RAP / HIP-HOP", "https://www.xxlmag.com/feed/",
+     "last_xxl.txt"),
 ]
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -354,6 +360,8 @@ def validate_analysis(data):
         "economy_trade",
         "crypto",
         "financial_markets",
+        "entertainment",
+        "weather",
         "other"
     ]
 
@@ -574,6 +582,8 @@ def format_analysis(result):
         "economy_trade": "Economy / Trade",
         "crypto": "Crypto",
         "financial_markets": "Financial Markets",
+        "entertainment": "🎬 Entertainment",
+        "weather": "🌦 Weather",
         "other": "Other"
     }
 
@@ -925,6 +935,8 @@ def process_news(entry, source_name, emoji):
         if research_text:
             analysis_text = analysis_text + "\n\n" + research_text
 
+    watch_text = free_watch_links(source_name, title)
+
     message = f"""🚨 {source_name}
 
 🇺🇸 English:
@@ -936,7 +948,7 @@ def process_news(entry, source_name, emoji):
 {analysis_text}
 
 🔗 Source:
-{link}"""
+{link}{watch_text}"""
 
     sent = send_telegram(message)
 
@@ -1054,6 +1066,160 @@ def process_feed(rss_url, last_file, source_name):
 # ==================================
 # MAIN
 # ==================================
+
+# ==================================
+# ENTERTAINMENT: legal free-watch links
+# ==================================
+# Only official/legal free services are linked (no pirated
+# downloads): Viki free K-drama, official YouTube channels,
+# Billboard Hot 100 chart.
+
+def free_watch_links(source_name, title):
+    links = []
+    name = source_name.upper()
+    if "K-DRAMA" in name or "K-POP" in name:
+        links.append("▶️ Free ကြည့်ရန် (Viki): https://www.viki.com")
+        links.append("▶️ Official YouTube: "
+                     "https://www.youtube.com/@HYBELABELS")
+    if "BTS" in title.upper():
+        links.append("💜 BTS Official: "
+                     "https://www.youtube.com/@HYBELABELS")
+    if "BILLBOARD" in name:
+        links.append("🏆 Hot 100: "
+                     "https://www.billboard.com/charts/hot-100/")
+    if "RAP" in name:
+        links.append("▶️ Official videos: https://www.youtube.com")
+    if not links:
+        return ""
+    return "\n\n🎬 Free Watch / Listen:\n" + "\n".join(links)
+
+
+# ==================================
+# WEATHER (Open-Meteo, free, no API key)
+# ==================================
+# Major Myanmar cities: today in the daily digest, 7-day
+# outlook for the big three, and severe-weather alerts on
+# every run (once per city per day via a marker row).
+
+WEATHER_CITIES = [
+    ("ရန်ကုန် Yangon", 16.84, 96.17),
+    ("မန္တလေး Mandalay", 21.98, 96.08),
+    ("နေပြည်တော် Naypyidaw", 19.76, 96.07),
+    ("ပဲခူး Bago", 17.34, 96.48),
+    ("ပုသိမ် Pathein", 16.78, 94.73),
+    ("မော်လမြိုင် Mawlamyine", 16.49, 97.63),
+    ("တောင်ကြီး Taunggyi", 20.78, 97.04),
+    ("မြစ်ကြီးနား Myitkyina", 25.38, 97.40),
+    ("စစ်တွေ Sittwe", 20.15, 92.90),
+    ("မကွေး Magway", 20.15, 94.92),
+    ("မုံရွာ Monywa", 22.11, 95.14),
+    ("လားရှိုး Lashio", 22.97, 97.75),
+    ("ထားဝယ် Dawei", 14.08, 98.20),
+    ("ဘားအံ Hpa-an", 16.89, 97.63),
+    ("ပြည် Pyay", 18.82, 95.22),
+]
+
+# WMO weather codes -> Burmese label
+WEATHER_CODES = {
+    0: "☀️ နေသာမည်", 1: "🌤 အနည်းငယ်တိမ်ရှိ", 2: "⛅ တိမ်အသင့်အတင့်",
+    3: "☁️ တိမ်ထူမည်", 45: "🌫 မြူဆိုင်းမည်", 48: "🌫 မြူဆိုင်းမည်",
+    51: "🌦 မိုးဖွဲဖွဲ", 53: "🌦 မိုးဖွဲဖွဲ", 55: "🌧 မိုးဖွဲ",
+    61: "🌧 မိုးအနည်းငယ်", 63: "🌧 မိုးအသင့်အတင့်",
+    65: "🌧 မိုးသည်းထန်", 80: "🌦 မိုးရွာသွန်းမည်",
+    81: "🌧 မိုးရွာသွန်းမည်", 82: "⛈ မိုးသည်းထန်ရွာသွန်းမည်",
+    95: "⛈ မိုးကြိုးမုန်တိုင်း", 96: "⛈ မိုးကြိုးမုန်တိုင်း+မိုးသီး",
+    99: "⛈ မိုးကြိုးမုန်တိုင်း+မိုးသီး",
+}
+
+SEVERE_CODES = {65, 82, 95, 96, 99}
+
+
+def fetch_weather(lat, lon, days=7):
+    try:
+        r = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat, "longitude": lon,
+                "daily": "weather_code,temperature_2m_max,"
+                         "temperature_2m_min,"
+                         "precipitation_probability_max,"
+                         "wind_speed_10m_max",
+                "timezone": "Asia/Yangon",
+                "forecast_days": days,
+            },
+            timeout=20,
+        )
+        if r.status_code != 200:
+            print("Weather API error:", r.status_code)
+            return None
+        return r.json().get("daily")
+    except Exception as e:
+        print("Weather fetch error:", e)
+        return None
+
+
+def weather_digest_text():
+    lines = ["", "🌦 မိုးလေဝသ (ဒီနေ့)"]
+    outlooks = []
+    for name, lat, lon in WEATHER_CITIES:
+        d = fetch_weather(lat, lon)
+        if not d:
+            continue
+        code = d["weather_code"][0]
+        lines.append(
+            f"• {name}: {WEATHER_CODES.get(code, '🌦')} "
+            f"{d['temperature_2m_min'][0]:.0f}–"
+            f"{d['temperature_2m_max'][0]:.0f}°C, "
+            f"မိုးရွာနိုင်ခြေ {d['precipitation_probability_max'][0] or 0}%")
+        if len(outlooks) < 3:
+            week = []
+            for i in range(min(7, len(d["time"]))):
+                week.append(
+                    f"{d['time'][i][5:]} "
+                    f"{WEATHER_CODES.get(d['weather_code'][i], '').split()[0] if WEATHER_CODES.get(d['weather_code'][i]) else ''} "
+                    f"{d['temperature_2m_max'][i]:.0f}°")
+            outlooks.append(f"📅 {name} 7 ရက်: " + " | ".join(week))
+    lines.extend(outlooks)
+    return "\n".join(lines)
+
+
+def maybe_send_weather_alerts(now=None):
+    """Severe weather (storm/heavy rain/strong wind) alert,
+    at most once per city per day."""
+    if not supabase_enabled():
+        return False
+    now = now or datetime.now(DIGEST_TZ)
+    date_label = now.strftime("%Y-%m-%d")
+    alerts = []
+    for name, lat, lon in WEATHER_CITIES:
+        d = fetch_weather(lat, lon, days=1)
+        if not d:
+            continue
+        code = d["weather_code"][0]
+        wind = d["wind_speed_10m_max"][0] or 0
+        if code not in SEVERE_CODES and wind < 50:
+            continue
+        marker = f"weather://{date_label}/{name.split()[-1]}"
+        if is_duplicate(news_fingerprint(marker, "WEATHER ALERT")):
+            continue
+        alerts.append((name, code, wind, marker))
+    if not alerts:
+        return False
+    lines = ["⚠️🌦 မိုးလေဝသ သတိပေးချက် (ဒီနေ့)"]
+    for name, code, wind, marker in alerts:
+        lines.append(
+            f"• {name}: {WEATHER_CODES.get(code, '⛈')} "
+            f"လေတိုက်နှုန်း {wind:.0f} km/h")
+    lines.append("အပြင်ထွက်ရင် သတိထားပါ။")
+    sent = send_telegram("\n".join(lines))
+    if sent:
+        for name, code, wind, marker in alerts:
+            record_news("WEATHER ALERT",
+                        f"Weather alert {name} {date_label}",
+                        marker, "", "", {"category": "weather"}, True)
+    return sent
+
+
 # ==================================
 # DAILY DIGEST
 # ==================================
@@ -1135,7 +1301,8 @@ def maybe_send_daily_digest(now=None):
     if not rows:
         print("Daily digest: no news in last 24h, skipping")
         return False
-    sent = send_telegram(format_digest(rows, date_label))
+    sent = send_telegram(format_digest(rows, date_label)
+                         + weather_digest_text())
     if sent:
         record_news("DAILY DIGEST", f"Daily digest {date_label}",
                     marker_link, "", "", {}, True)
@@ -1160,6 +1327,7 @@ def main():
             # One broken source must not stop the others.
             print(source_name, "feed error:", type(e).__name__, e)
 
+    maybe_send_weather_alerts()
     maybe_send_daily_digest()
 
     print("=================================")
