@@ -601,26 +601,18 @@ def format_analysis(result):
     }
 
     if not result:
-        return (
-            "📊 MARKET ANALYSIS\n"
-            "⚪ Analysis unavailable"
-        )
+        return "⚪ Analysis unavailable"
 
     category = result["category"]
     sentiment = result["sentiment"]
     importance = result["importance"]
 
-    market = "Yes" if result["market"] else "No"
-
-    return f"""📊 MARKET ANALYSIS
-
-💹 Market Relevant: {market}
-📂 Category: {categories.get(category, "Other")}
-📈 Sentiment: {sentiments.get(sentiment, "❔ Unclear")}
-⚡ Importance: {importance_map.get(importance, "🟢 LOW")}
-
-📝 Impact:
-{result["impact"]}"""
+    return (
+        f"{categories.get(category, 'Other')}  •  "
+        f"{sentiments.get(sentiment, '❔ Unclear')}  •  "
+        f"{importance_map.get(importance, '🟢 LOW')}\n"
+        f"📝 {result['impact']}"
+    )
 
 
 # ==================================
@@ -841,7 +833,7 @@ def research_news(title, link):
 # TELEGRAM
 # ==================================
 
-def send_telegram(message):
+def send_telegram(message, html_mode=False):
 
     try:
         r = requests.post(
@@ -849,6 +841,7 @@ def send_telegram(message):
             json={
                 "chat_id": CHANNEL_ID,
                 "text": message,
+                **({"parse_mode": "HTML"} if html_mode else {}),
                 "disable_web_page_preview": True
             },
             timeout=30
@@ -902,6 +895,26 @@ def valid_title(title):
 # PROCESS NEWS
 # ==================================
 
+
+def build_message(source_name, title, mm, analysis_text, link,
+                  watch_text=""):
+    """Clean Telegram HTML card: electric header, bold headline,
+    Burmese line, analysis in a quote box, source link."""
+    esc = html.escape
+    watch = ""
+    if watch_text:
+        watch = "\n" + esc(watch_text.strip())
+    return (
+        f"⚡ <b>{esc(source_name)}</b>\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"<b>{esc(title)}</b>\n\n"
+        f"🇲🇲 {esc(mm)}\n\n"
+        f"<blockquote>{esc(analysis_text)}</blockquote>\n"
+        f'🔗 <a href="{esc(link, quote=True)}">Source</a>'
+        f"{watch}"
+    )
+
+
 def process_news(entry, source_name, emoji):
 
     title = getattr(entry, "title", "").strip()
@@ -937,20 +950,10 @@ def process_news(entry, source_name, emoji):
 
     watch_text = free_watch_links(source_name, title)
 
-    message = f"""🚨 {source_name}
+    message = build_message(source_name, title, mm, analysis_text,
+                            link, watch_text)
 
-🇺🇸 English:
-{title}
-
-🇲🇲 Burmese:
-{mm}
-
-{analysis_text}
-
-🔗 Source:
-{link}{watch_text}"""
-
-    sent = send_telegram(message)
+    sent = send_telegram(message, html_mode=True)
 
     # News history (additive; failures here never block the flow)
     record_news(
