@@ -5,6 +5,9 @@ import json
 import html
 import time
 import hashlib
+import ipaddress
+import socket
+from urllib.parse import urlparse
 import requests
 import feedparser
 
@@ -393,7 +396,7 @@ def validate_analysis(data):
 # GEMINI MARKET ANALYSIS
 # ==================================
 
-def analyze_gemini(prompt):
+def gemini_json(prompt):
 
     if not client:
         raise ValueError("GEMINI_API_KEY missing")
@@ -408,14 +411,18 @@ def analyze_gemini(prompt):
         }
     )
 
-    return validate_analysis(parse_json(response.text))
+    return parse_json(response.text)
+
+
+def analyze_gemini(prompt):
+    return validate_analysis(gemini_json(prompt))
 
 
 # ==================================
 # OPENAI-COMPATIBLE MARKET ANALYSIS
 # ==================================
 
-def analyze_openai_compatible(client, model, prompt, provider_name):
+def openai_compatible_json(client, model, prompt, provider_name):
     if not client:
         raise ValueError(f"{provider_name} API key missing")
     response = client.chat.completions.create(
@@ -434,8 +441,12 @@ def analyze_openai_compatible(client, model, prompt, provider_name):
         temperature=0.1,
         max_tokens=600
     )
+    return parse_json(response.choices[0].message.content)
+
+
+def analyze_openai_compatible(client, model, prompt, provider_name):
     return validate_analysis(
-        parse_json(response.choices[0].message.content)
+        openai_compatible_json(client, model, prompt, provider_name)
     )
 
 
@@ -708,6 +719,134 @@ Text:
     return "ဘာသာပြန်ရန် ယာယီမရရှိနိုင်ပါ။"
 
 
+
+# ==================================
+# RESEARCH TOOL (HIGH importance only)
+# ==================================
+# For HIGH-importance items the agent reads the source article
+# itself and adds verified key facts. Fail-soft: any error just
+# means no research notes, the post still goes out.
+
+RESEARCH_ENABLED = os.getenv("RESEARCH_ENABLED", "1") not in ("0", "false", "")
+
+
+def _is_public_url(url):
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        infos = socket.getaddrinfo(parsed.hostname, None)
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local \
+                    or ip.is_reserved or ip.is_multicast:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def extract_article_text(html_text, limit=6000):
+    text = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>",
+                  " ", html_text or "")
+    text = clean_text(text)
+    return text[:limit]
+
+
+def fetch_article_text(url):
+    if not _is_public_url(url):
+        print("Research: blocked non-public URL:", url)
+        return ""
+    try:
+        r = requests.get(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; NewsAgent/1.0)"},
+            timeout=10,
+        )
+        if not r.ok:
+            print("Research fetch failed:", r.status_code, url)
+            return ""
+        return extract_article_text(r.text[:500_000])
+    except Exception as e:
+        print("Research fetch error:", type(e).__name__, e)
+        return ""
+
+
+def research_prompt(title, article_text):
+    return f"""
+You are a research assistant verifying a high-importance news item
+against its source article.
+
+HEADLINE:
+{title}
+
+SOURCE ARTICLE TEXT:
+{article_text}
+
+Return ONLY valid JSON with these fields:
+
+{{
+  "key_facts": ["fact one", "fact two"],
+  "context": "One or two sentences of useful context.",
+  "caution": "Anything unconfirmed or speculative, or empty string."
+}}
+
+RULES:
+1. key_facts: at most 3 short facts stated in the article itself.
+2. Do not invent facts, numbers or quotes not in the article.
+3. If the article text is unrelated or too thin, return empty
+   key_facts, empty context and caution "Source text insufficient."
+"""
+
+
+def _json_providers():
+    return [
+        ("Gemini", gemini_json),
+        ("Groq", lambda prompt: openai_compatible_json(
+            groq_client, GROQ_MODEL, prompt, "Groq")),
+        ("OpenRouter", lambda prompt: openai_compatible_json(
+            openrouter_client, OPENROUTER_MODEL, prompt, "OpenRouter")),
+        ("DeepSeek", lambda prompt: openai_compatible_json(
+            deepseek_client, "deepseek-chat", prompt, "DeepSeek")),
+    ]
+
+
+def research_news(title, link):
+    """Return formatted research notes, or '' when unavailable."""
+    if not RESEARCH_ENABLED:
+        return ""
+    article_text = fetch_article_text(link)
+    if len(article_text) < 200:
+        print("Research: article text too thin, skipping")
+        return ""
+    prompt = research_prompt(title, article_text)
+    for provider_name, provider_function in _json_providers():
+        if provider_name in _disabled_providers:
+            continue
+        try:
+            data = provider_function(prompt)
+            facts = [str(f).strip() for f in data.get("key_facts", [])
+                     if str(f).strip()][:3]
+            context = str(data.get("context", "") or "").strip()
+            caution = str(data.get("caution", "") or "").strip()
+            if not facts and not context:
+                return ""
+            lines = ["\U0001f50e RESEARCH NOTES"]
+            lines += [f"• {fact[:300]}" for fact in facts]
+            if context:
+                lines.append(context[:500])
+            if caution:
+                lines.append(f"⚠️ {caution[:300]}")
+            print(f"Research: {provider_name} SUCCESS")
+            return "\n".join(lines)
+        except Exception as e:
+            print(f"Research {provider_name} Error: "
+                  f"{type(e).__name__}: {e}")
+            if _is_hard_failure(e):
+                _disabled_providers.add(provider_name)
+    return ""
+
+
 # ==================================
 # TELEGRAM
 # ==================================
@@ -799,6 +938,12 @@ def process_news(entry, source_name, emoji):
     # Market analysis + Burmese translation in one AI call
     analysis, mm = analyze_and_translate(title, summary)
     analysis_text = format_analysis(analysis)
+
+    research_text = ""
+    if analysis.get("importance") == 3:
+        research_text = research_news(title, link)
+        if research_text:
+            analysis_text = analysis_text + "\n\n" + research_text
 
     message = f"""🚨 {source_name}
 
