@@ -39,6 +39,14 @@ SUPABASE_KEY = (
 MAX_BACKLOG_POSTS = 10
 
 GEMINI_MODEL = "gemini-2.5-flash"
+# The old deepseek/deepseek-chat:free slug no longer exists on
+# OpenRouter (404). The free router picks an available free model,
+# so this keeps working as the free lineup rotates.
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+# Seconds to wait between posts so a backlog burst does not trip
+# provider rate limits (Gemini free tier is ~15 requests/minute
+# and each post makes 2 AI calls).
+AI_PACE_SECONDS = float(os.getenv("AI_PACE_SECONDS", "5"))
 
 client = (
     genai.Client(api_key=GEMINI_API_KEY)
@@ -114,11 +122,15 @@ def news_fingerprint(link, title):
 
 
 def _supabase_headers(extra=None):
+    # New-style secret keys (sb_secret_...) are only accepted in the
+    # apikey header; sending them as a Bearer token returns 401.
+    # Legacy service_role JWTs (eyJ...) work in both headers.
     headers = {
         "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
         "Content-Type": "application/json",
     }
+    if SUPABASE_KEY.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
     if extra:
         headers.update(extra)
     return headers
@@ -385,7 +397,7 @@ def analyze_openrouter(prompt):
         raise ValueError("OPENROUTER_API_KEY missing")
 
     response = openrouter_client.chat.completions.create(
-        model="deepseek/deepseek-chat:free",
+        model=OPENROUTER_MODEL,
         messages=[
             {
                 "role": "system",
@@ -578,7 +590,7 @@ Text:
     if openrouter_client:
         try:
             response = openrouter_client.chat.completions.create(
-                model="deepseek/deepseek-chat:free",
+                model=OPENROUTER_MODEL,
                 messages=[
                     {
                         "role": "system",
@@ -816,7 +828,10 @@ def process_feed(rss_url, last_file, source_name):
 
         all_sent = True
 
-        for entry in new_posts:
+        for index, entry in enumerate(new_posts):
+
+            if index and AI_PACE_SECONDS > 0:
+                time.sleep(AI_PACE_SECONDS)
 
             sent = process_news(
                 entry,

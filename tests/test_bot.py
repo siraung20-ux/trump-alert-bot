@@ -94,6 +94,19 @@ class SupabaseOffTests(unittest.TestCase):
                 "SRC", "T", "https://e.com", "", "", {}, True))
 
 
+class SupabaseHeaderTests(unittest.TestCase):
+    def test_new_secret_key_not_sent_as_bearer(self):
+        with mock.patch.object(main, "SUPABASE_KEY", "sb_secret_test"):
+            headers = main._supabase_headers()
+        self.assertEqual(headers["apikey"], "sb_secret_test")
+        self.assertNotIn("Authorization", headers)
+
+    def test_legacy_jwt_sent_as_bearer(self):
+        with mock.patch.object(main, "SUPABASE_KEY", "eyJhbGciOiJIUzI1NiJ9.x.y"):
+            headers = main._supabase_headers()
+        self.assertTrue(headers["Authorization"].startswith("Bearer eyJ"))
+
+
 class ProcessFeedTests(unittest.TestCase):
     def setUp(self):
         fd, self.last_file = tempfile.mkstemp()
@@ -106,7 +119,8 @@ class ProcessFeedTests(unittest.TestCase):
         main.save_last(self.last_file, last)
         feed = SimpleNamespace(entries=entries)
         sent = []
-        with mock.patch.object(main.feedparser, "parse", return_value=feed), \
+        with mock.patch.object(main, "AI_PACE_SECONDS", 0), \
+                mock.patch.object(main.feedparser, "parse", return_value=feed), \
                 mock.patch.object(main, "supabase_enabled",
                                   return_value=supabase), \
                 mock.patch.object(
