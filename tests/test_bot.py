@@ -1,0 +1,154 @@
+"""Unit tests for the news bot. No network, no real secrets.
+
+Run: python -m unittest discover -s tests -v
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import main  # noqa: E402
+
+
+def entry(link, title="Headline", summary="Summary"):
+    return SimpleNamespace(link=link, title=title, summary=summary,
+                           published="Mon, 21 Dec 2026 00:00:00 GMT")
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_tracking_params_do_not_change_fingerprint(self):
+        a = main.news_fingerprint("https://example.com/story?utm=x", "Big News!")
+        b = main.news_fingerprint("https://example.com/story", "big news")
+        self.assertEqual(a, b)
+
+    def test_different_story_different_fingerprint(self):
+        a = main.news_fingerprint("https://example.com/a", "One")
+        b = main.news_fingerprint("https://example.com/b", "Two")
+        self.assertNotEqual(a, b)
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_validate_clamps_and_defaults(self):
+        out = main.validate_analysis({
+            "market_relevant": "yes", "category": "bogus",
+            "sentiment": "bullish", "importance": 99, "impact": "x",
+        })
+        self.assertTrue(out["market"])
+        self.assertEqual(out["category"], "other")
+        self.assertEqual(out["importance"], 3)
+
+    def test_not_market_forces_neutral_low(self):
+        out = main.validate_analysis({
+            "market_relevant": False, "category": "politics",
+            "sentiment": "bullish", "importance": 3, "impact": "x",
+        })
+        self.assertEqual(out["sentiment"], "neutral")
+        self.assertEqual(out["importance"], 1)
+
+    def test_parse_json_with_code_fence(self):
+        self.assertEqual(main.parse_json('```json\n{"a": 1}\n```'), {"a": 1})
+
+    def test_provider_failover_order(self):
+        calls = []
+
+        def fail(prompt):
+            calls.append("fail")
+            raise RuntimeError("down")
+
+        def ok(prompt):
+            calls.append("ok")
+            return {"market": False, "category": "other",
+                    "sentiment": "neutral", "importance": 1, "impact": "none"}
+
+        with mock.patch.object(main, "analyze_gemini", fail), \
+                mock.patch.object(main, "analyze_openrouter", ok), \
+                mock.patch.object(main, "analyze_deepseek", fail):
+            result = main.analyze_news("Title", "Summary")
+        self.assertEqual(calls, ["fail", "ok"])
+        self.assertEqual(result["impact"], "none")
+
+    def test_all_providers_fail_returns_safe_default(self):
+        def fail(prompt):
+            raise RuntimeError("down")
+
+        with mock.patch.object(main, "analyze_gemini", fail), \
+                mock.patch.object(main, "analyze_openrouter", fail), \
+                mock.patch.object(main, "analyze_deepseek", fail):
+            result = main.analyze_news("Title", "Summary")
+        self.assertFalse(result["market"])
+        self.assertEqual(result["importance"], 1)
+
+
+class SupabaseOffTests(unittest.TestCase):
+    def test_disabled_by_default_fails_open(self):
+        with mock.patch.object(main, "SUPABASE_URL", ""), \
+                mock.patch.object(main, "SUPABASE_KEY", ""):
+            self.assertFalse(main.supabase_enabled())
+            self.assertFalse(main.is_duplicate("abc"))
+            self.assertFalse(main.record_news(
+                "SRC", "T", "https://e.com", "", "", {}, True))
+
+
+class ProcessFeedTests(unittest.TestCase):
+    def setUp(self):
+        fd, self.last_file = tempfile.mkstemp()
+        os.close(fd)
+
+    def tearDown(self):
+        os.unlink(self.last_file)
+
+    def run_feed(self, entries, last, supabase=False):
+        main.save_last(self.last_file, last)
+        feed = SimpleNamespace(entries=entries)
+        sent = []
+        with mock.patch.object(main.feedparser, "parse", return_value=feed), \
+                mock.patch.object(main, "supabase_enabled",
+                                  return_value=supabase), \
+                mock.patch.object(
+                    main, "process_news",
+                    side_effect=lambda e, s, em: sent.append(e.link) or True):
+            main.process_feed("https://feed", self.last_file, "SRC")
+        return sent
+
+    def test_only_new_posts_oldest_first(self):
+        entries = [entry("https://e/3"), entry("https://e/2"),
+                   entry("https://e/1")]
+        sent = self.run_feed(entries, "https://e/1")
+        self.assertEqual(sent, ["https://e/2", "https://e/3"])
+        self.assertEqual(main.get_last(self.last_file), "https://e/3")
+
+    def test_no_new_news(self):
+        sent = self.run_feed([entry("https://e/1")], "https://e/1")
+        self.assertEqual(sent, [])
+
+    def test_last_link_missing_without_db_resets_baseline_no_flood(self):
+        entries = [entry(f"https://e/{i}") for i in range(20, 0, -1)]
+        sent = self.run_feed(entries, "https://e/gone", supabase=False)
+        self.assertEqual(sent, [])
+        self.assertEqual(main.get_last(self.last_file), "https://e/20")
+
+    def test_last_link_missing_with_db_caps_backlog(self):
+        entries = [entry(f"https://e/{i}") for i in range(20, 0, -1)]
+        sent = self.run_feed(entries, "https://e/gone", supabase=True)
+        self.assertEqual(len(sent), main.MAX_BACKLOG_POSTS)
+        self.assertEqual(sent[-1], "https://e/20")
+
+
+class ProcessNewsTests(unittest.TestCase):
+    def test_duplicate_is_skipped_without_ai_or_telegram(self):
+        with mock.patch.object(main, "is_duplicate", return_value=True), \
+                mock.patch.object(main, "analyze_news") as ai, \
+                mock.patch.object(main, "send_telegram") as tg:
+            handled = main.process_news(entry("https://e/1"), "SRC", "")
+        self.assertTrue(handled)
+        ai.assert_not_called()
+        tg.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,6 +3,8 @@ import os
 import re
 import json
 import html
+import time
+import hashlib
 import requests
 import feedparser
 
@@ -16,12 +18,25 @@ from openai import OpenAI
 RSS_URL = "https://trumpstruth.org/feed"
 ALJAZEERA_RSS = "https://www.aljazeera.com/xml/rss/all.xml"
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-CHANNEL_ID = os.environ["CHANNEL_ID"]
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+CHANNEL_ID = os.getenv("CHANNEL_ID", "")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+
+# Optional Supabase history / duplicate detection.
+# When these are not set, the bot behaves exactly as before
+# (last-link text files only) — the database is additive.
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = (
+    os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    or os.getenv("SUPABASE_KEY", "")
+)
+
+# Safety cap when the saved last link has fallen out of the RSS
+# window: never flood the channel with the whole feed backlog.
+MAX_BACKLOG_POSTS = 10
 
 GEMINI_MODEL = "gemini-2.5-flash"
 
@@ -33,7 +48,9 @@ client = (
 openrouter_client = (
     OpenAI(
         api_key=OPENROUTER_API_KEY,
-        base_url="https://openrouter.ai/api/v1"
+        base_url="https://openrouter.ai/api/v1",
+        timeout=30,
+        max_retries=0
     )
     if OPENROUTER_API_KEY else None
 )
@@ -41,7 +58,9 @@ openrouter_client = (
 deepseek_client = (
     OpenAI(
         api_key=DEEPSEEK_API_KEY,
-        base_url="https://api.deepseek.com"
+        base_url="https://api.deepseek.com",
+        timeout=30,
+        max_retries=0
     )
     if DEEPSEEK_API_KEY else None
 )
@@ -64,6 +83,108 @@ def get_last(file):
 def save_last(file, value):
     with open(file, "w", encoding="utf-8") as f:
         f.write(value)
+
+
+# ==================================
+# SUPABASE HISTORY / DUPLICATE CHECK
+# ==================================
+# Additive only: every database error fails open so the existing
+# news flow keeps working if Supabase is down or not configured.
+
+def supabase_enabled():
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
+
+def normalize_title(title):
+    title = html.unescape(title or "").lower()
+    title = re.sub(r"[^a-z0-9\u1000-\u109f ]+", " ", title)
+    return re.sub(r"\s+", " ", title).strip()
+
+
+def canonical_link(link):
+    link = (link or "").strip()
+    # Drop query string / fragment so tracking parameters do not
+    # make the same story look like a new one.
+    return re.split(r"[?#]", link, maxsplit=1)[0].rstrip("/")
+
+
+def news_fingerprint(link, title):
+    raw = f"{canonical_link(link)}\n{normalize_title(title)}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _supabase_headers(extra=None):
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def is_duplicate(fingerprint):
+    """True only if this item was already sent to Telegram."""
+    if not supabase_enabled():
+        return False
+    try:
+        r = requests.get(
+            f"{SUPABASE_URL}/rest/v1/news_items",
+            params={
+                "fingerprint": f"eq.{fingerprint}",
+                "telegram_sent": "eq.true",
+                "select": "id",
+                "limit": "1",
+            },
+            headers=_supabase_headers(),
+            timeout=10,
+        )
+        if r.ok:
+            return len(r.json()) > 0
+        print("Supabase duplicate check failed:", r.status_code)
+    except Exception as e:
+        print("Supabase duplicate check error:", type(e).__name__, e)
+    return False
+
+
+def record_news(source_name, title, link, summary, burmese_title,
+                analysis, sent, published=""):
+    """Upsert one history row. Never raises."""
+    if not supabase_enabled():
+        return False
+    analysis = analysis or {}
+    row = {
+        "fingerprint": news_fingerprint(link, title),
+        "source": source_name,
+        "title": title,
+        "link": link,
+        "summary": (summary or "")[:4000],
+        "burmese_title": burmese_title or "",
+        "market_relevant": bool(analysis.get("market", False)),
+        "category": analysis.get("category", "other"),
+        "sentiment": analysis.get("sentiment", "unclear"),
+        "importance": int(analysis.get("importance", 1)),
+        "impact": analysis.get("impact", ""),
+        "telegram_sent": bool(sent),
+        "published_at_text": published or "",
+    }
+    try:
+        r = requests.post(
+            f"{SUPABASE_URL}/rest/v1/news_items",
+            params={"on_conflict": "fingerprint"},
+            json=row,
+            headers=_supabase_headers({
+                "Prefer": "resolution=merge-duplicates,return=minimal"
+            }),
+            timeout=10,
+        )
+        if not r.ok:
+            print("Supabase record failed:", r.status_code, r.text[:300])
+        return r.ok
+    except Exception as e:
+        print("Supabase record error:", type(e).__name__, e)
+        return False
 
 
 # ==================================
@@ -338,18 +459,22 @@ def analyze_news(title, summary=""):
 
     for provider_name, provider_function in providers:
 
+        started = time.monotonic()
         try:
 
             result = provider_function(prompt)
 
-            print(f"Market Analysis: {provider_name} SUCCESS")
+            elapsed = time.monotonic() - started
+            print(f"Market Analysis: {provider_name} SUCCESS ({elapsed:.1f}s)")
             print("Result:", result)
 
             return result
 
         except Exception as e:
 
-            print(f"{provider_name} Analysis Error: {type(e).__name__}: {e}")
+            elapsed = time.monotonic() - started
+            print(f"{provider_name} Analysis Error ({elapsed:.1f}s): "
+                  f"{type(e).__name__}: {e}")
 
     print("ALL MARKET ANALYSIS PROVIDERS FAILED")
 
@@ -586,6 +711,12 @@ def process_news(entry, source_name, emoji):
     print("--------------------------------")
     print("Processing:", title)
 
+    # Duplicate detection (history in Supabase). A duplicate counts
+    # as handled so last-link tracking can still advance.
+    if is_duplicate(news_fingerprint(link, title)):
+        print("Skipped duplicate (already sent):", link)
+        return True
+
     # Market analysis
     analysis = analyze_news(title, summary)
     analysis_text = format_analysis(analysis)
@@ -607,6 +738,12 @@ def process_news(entry, source_name, emoji):
 {link}"""
 
     sent = send_telegram(message)
+
+    # News history (additive; failures here never block the flow)
+    record_news(
+        source_name, title, link, summary, mm, analysis, sent,
+        published=getattr(entry, "published", "")
+    )
 
     if sent:
         print(source_name, "Sent:", link)
@@ -647,13 +784,31 @@ def process_feed(rss_url, last_file, source_name):
             return
 
         new_posts = []
+        found_last = False
 
         for entry in feed.entries:
 
             if getattr(entry, "link", "") == last_id:
+                found_last = True
                 break
 
             new_posts.append(entry)
+
+        if not found_last:
+            # Saved link fell out of the RSS window. Posting the
+            # whole feed would flood the channel with old news.
+            if supabase_enabled():
+                # History dedup makes a capped backlog safe:
+                # already-sent items are skipped in process_news.
+                print(source_name,
+                      "Last link not in feed; checking capped backlog")
+                new_posts = new_posts[:MAX_BACKLOG_POSTS]
+            else:
+                print(source_name,
+                      "Last link not in feed; resetting baseline, "
+                      "not posting backlog")
+                save_last(last_file, newest_link)
+                return
 
         new_posts.reverse()
 
@@ -689,23 +844,32 @@ def process_feed(rss_url, last_file, source_name):
 # MAIN
 # ==================================
 
-print("=================================")
-print("TRUMP LIVE NEWS BOT STARTING")
-print("=================================")
+def main():
+    if not BOT_TOKEN or not CHANNEL_ID:
+        raise SystemExit("BOT_TOKEN and CHANNEL_ID must be set")
 
-process_feed(
-    RSS_URL,
-    LAST_FILE,
-    "TRUMP TRUTH UPDATE"
-)
+    print("=================================")
+    print("TRUMP LIVE NEWS BOT STARTING")
+    print("Supabase history:", "ON" if supabase_enabled() else "OFF")
+    print("=================================")
 
-process_feed(
-    ALJAZEERA_RSS,
-    ALJAZEERA_LAST_FILE,
-    "BREAKING NEWS"
-)
+    process_feed(
+        RSS_URL,
+        LAST_FILE,
+        "TRUMP TRUTH UPDATE"
+    )
 
-print("=================================")
-print("BOT FINISHED")
-print("=================================")
+    process_feed(
+        ALJAZEERA_RSS,
+        ALJAZEERA_LAST_FILE,
+        "BREAKING NEWS"
+    )
+
+    print("=================================")
+    print("BOT FINISHED")
+    print("=================================")
+
+
+if __name__ == "__main__":
+    main()
             
