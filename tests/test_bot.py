@@ -335,3 +335,14 @@ class DigestTests(unittest.TestCase):
             with mock.patch.object(main, "is_duplicate", return_value=True):
                 self.assertFalse(main.maybe_send_daily_digest(evening))
         send.assert_not_called()
+
+
+class SourcesTests(unittest.TestCase):
+    def test_sources_unique_and_complete(self):
+        names = [s[0] for s in main.SOURCES]
+        urls = [s[1] for s in main.SOURCES]
+        files = [s[2] for s in main.SOURCES]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(urls), len(set(urls)))
+        self.assertEqual(len(files), len(set(files)))
+        self.assertEqual(len(main.SOURCES), 6)

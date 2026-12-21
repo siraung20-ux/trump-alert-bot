@@ -23,6 +23,22 @@ from openai import OpenAI
 RSS_URL = "https://trumpstruth.org/feed"
 ALJAZEERA_RSS = "https://www.aljazeera.com/xml/rss/all.xml"
 
+# (display name, RSS URL, last-post tracking file)
+SOURCES = [
+    ("TRUMP TRUTH UPDATE", RSS_URL, "last_post.txt"),
+    ("BREAKING NEWS", ALJAZEERA_RSS, "last_aljazeera.txt"),
+    ("BBC WORLD", "https://feeds.bbci.co.uk/news/world/rss.xml",
+     "last_bbc.txt"),
+    ("CNBC MARKETS",
+     "https://www.cnbc.com/id/20910258/device/rss/rss.html",
+     "last_cnbc.txt"),
+    ("CRYPTO NEWS", "https://cointelegraph.com/rss",
+     "last_crypto.txt"),
+    ("FEDERAL RESERVE",
+     "https://www.federalreserve.gov/feeds/press_all.xml",
+     "last_fed.txt"),
+]
+
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 CHANNEL_ID = os.getenv("CHANNEL_ID", "")
 
@@ -1175,17 +1191,12 @@ def main():
     print("Supabase history:", "ON" if supabase_enabled() else "OFF")
     print("=================================")
 
-    process_feed(
-        RSS_URL,
-        LAST_FILE,
-        "TRUMP TRUTH UPDATE"
-    )
-
-    process_feed(
-        ALJAZEERA_RSS,
-        ALJAZEERA_LAST_FILE,
-        "BREAKING NEWS"
-    )
+    for source_name, rss_url, last_file in SOURCES:
+        try:
+            process_feed(rss_url, last_file, source_name)
+        except Exception as e:
+            # One broken source must not stop the others.
+            print(source_name, "feed error:", type(e).__name__, e)
 
     maybe_send_daily_digest()
 
