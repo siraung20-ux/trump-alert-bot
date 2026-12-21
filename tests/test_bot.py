@@ -33,6 +33,12 @@ class FingerprintTests(unittest.TestCase):
 
 
 class AnalysisTests(unittest.TestCase):
+    def setUp(self):
+        main._disabled_providers.clear()
+
+    def tearDown(self):
+        main._disabled_providers.clear()
+
     def test_validate_clamps_and_defaults(self):
         out = main.validate_analysis({
             "market_relevant": "yes", "category": "bogus",
@@ -158,7 +164,7 @@ class ProcessFeedTests(unittest.TestCase):
 class ProcessNewsTests(unittest.TestCase):
     def test_duplicate_is_skipped_without_ai_or_telegram(self):
         with mock.patch.object(main, "is_duplicate", return_value=True), \
-                mock.patch.object(main, "analyze_news") as ai, \
+                mock.patch.object(main, "analyze_and_translate") as ai, \
                 mock.patch.object(main, "send_telegram") as tg:
             handled = main.process_news(entry("https://e/1"), "SRC", "")
         self.assertTrue(handled)
@@ -168,3 +174,67 @@ class ProcessNewsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CombinedCallTests(unittest.TestCase):
+    def setUp(self):
+        main._disabled_providers.clear()
+
+    def tearDown(self):
+        main._disabled_providers.clear()
+
+    def test_burmese_title_from_same_call(self):
+        fake = {"market": True, "category": "politics",
+                "sentiment": "neutral", "importance": 2,
+                "impact": "x", "burmese_title": "မြန်မာခေါင်းစဉ်"}
+        with mock.patch.object(main, "analyze_news", return_value=fake):
+            analysis, mm = main.analyze_and_translate("Title", "S")
+        self.assertEqual(mm, "မြန်မာခေါင်းစဉ်")
+        self.assertTrue(analysis["market"])
+
+    def test_hard_failure_disables_provider_for_run(self):
+        calls = []
+
+        def quota(prompt):
+            calls.append("gemini")
+            raise RuntimeError("429 RESOURCE_EXHAUSTED quota")
+
+        def ok(prompt):
+            calls.append("groq")
+            return {"market": False, "category": "other",
+                    "sentiment": "neutral", "importance": 1,
+                    "impact": "none", "burmese_title": "ခေါင်းစဉ်"}
+
+        with mock.patch.object(main, "analyze_gemini", quota), \
+                mock.patch.object(main, "analyze_groq", ok), \
+                mock.patch.object(main, "analyze_openrouter", quota), \
+                mock.patch.object(main, "analyze_deepseek", quota):
+            main.analyze_news("T1", "S")
+            main.analyze_news("T2", "S")
+        # Gemini tried once, then skipped; Groq handled both posts
+        self.assertEqual(calls, ["gemini", "groq", "groq"])
+
+
+class FreshnessCapTests(unittest.TestCase):
+    def test_backlog_capped_to_newest(self):
+        fd, last_file = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            main.save_last(last_file, "https://e/0")
+            entries = [entry(f"https://e/{i}") for i in range(25, 0, -1)]
+            entries.append(entry("https://e/0"))
+            feed = SimpleNamespace(entries=entries)
+            sent = []
+            with mock.patch.object(main, "AI_PACE_SECONDS", 0), \
+                    mock.patch.object(main, "MAX_POSTS_PER_RUN", 10), \
+                    mock.patch.object(main.feedparser, "parse",
+                                      return_value=feed), \
+                    mock.patch.object(
+                        main, "process_news",
+                        side_effect=lambda e, s, em: sent.append(e.link) or True):
+                main.process_feed("https://feed", last_file, "SRC")
+            self.assertEqual(len(sent), 10)
+            self.assertEqual(sent[0], "https://e/16")
+            self.assertEqual(sent[-1], "https://e/25")
+        finally:
+            os.unlink(last_file)
