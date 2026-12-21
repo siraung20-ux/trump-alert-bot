@@ -73,8 +73,7 @@ class AnalysisTests(unittest.TestCase):
 
         with mock.patch.object(main, "analyze_gemini", fail), \
                 mock.patch.object(main, "analyze_groq", ok), \
-                mock.patch.object(main, "analyze_openrouter", fail), \
-                mock.patch.object(main, "analyze_deepseek", fail):
+                mock.patch.object(main, "analyze_openrouter", fail):
             result = main.analyze_news("Title", "Summary")
         self.assertEqual(calls, ["fail", "ok"])
         self.assertEqual(result["impact"], "none")
@@ -85,8 +84,7 @@ class AnalysisTests(unittest.TestCase):
 
         with mock.patch.object(main, "analyze_gemini", fail), \
                 mock.patch.object(main, "analyze_groq", fail), \
-                mock.patch.object(main, "analyze_openrouter", fail), \
-                mock.patch.object(main, "analyze_deepseek", fail):
+                mock.patch.object(main, "analyze_openrouter", fail):
             result = main.analyze_news("Title", "Summary")
         self.assertFalse(result["market"])
         self.assertEqual(result["importance"], 1)
@@ -207,8 +205,7 @@ class CombinedCallTests(unittest.TestCase):
 
         with mock.patch.object(main, "analyze_gemini", quota), \
                 mock.patch.object(main, "analyze_groq", ok), \
-                mock.patch.object(main, "analyze_openrouter", quota), \
-                mock.patch.object(main, "analyze_deepseek", quota):
+                mock.patch.object(main, "analyze_openrouter", quota):
             main.analyze_news("T1", "S")
             main.analyze_news("T2", "S")
         # Gemini tried once, then skipped; Groq handled both posts

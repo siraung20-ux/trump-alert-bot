@@ -44,7 +44,6 @@ CHANNEL_ID = os.getenv("CHANNEL_ID", "")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 
 # Optional Supabase history / duplicate detection.
@@ -97,16 +96,6 @@ openrouter_client = (
         max_retries=0
     )
     if OPENROUTER_API_KEY else None
-)
-
-deepseek_client = (
-    OpenAI(
-        api_key=DEEPSEEK_API_KEY,
-        base_url="https://api.deepseek.com",
-        timeout=30,
-        max_retries=0
-    )
-    if DEEPSEEK_API_KEY else None
 )
 
 groq_client = (
@@ -491,13 +480,6 @@ def analyze_openrouter(prompt):
         openrouter_client, OPENROUTER_MODEL, prompt, "OpenRouter")
 
 
-# ==================================
-# DEEPSEEK MARKET ANALYSIS
-# ==================================
-
-def analyze_deepseek(prompt):
-    return analyze_openai_compatible(
-        deepseek_client, "deepseek-chat", prompt, "DeepSeek")
 
 
 # ==================================
@@ -527,8 +509,7 @@ def analyze_news(title, summary=""):
     providers = [
         ("Gemini", analyze_gemini),
         ("Groq", analyze_groq),
-        ("OpenRouter", analyze_openrouter),
-        ("DeepSeek", analyze_deepseek)
+        ("OpenRouter", analyze_openrouter)
     ]
 
     for provider_name, provider_function in providers:
@@ -717,32 +698,6 @@ Text:
         except Exception as e:
             print("OpenRouter Error:", e)
 
-    # DeepSeek
-    if deepseek_client:
-        try:
-            response = deepseek_client.chat.completions.create(
-                model="deepseek-chat",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Translate into natural Burmese only."
-                    },
-                    {
-                        "role": "user",
-                        "content": text
-                    }
-                ]
-            )
-
-            result = response.choices[0].message.content
-
-            if result:
-                print("Translation: DeepSeek")
-                return result.strip()
-
-        except Exception as e:
-            print("DeepSeek Error:", e)
-
     return "ဘာသာပြန်ရန် ယာယီမရရှိနိုင်ပါ။"
 
 
@@ -833,8 +788,6 @@ def _json_providers():
             groq_client, GROQ_MODEL, prompt, "Groq")),
         ("OpenRouter", lambda prompt: openai_compatible_json(
             openrouter_client, OPENROUTER_MODEL, prompt, "OpenRouter")),
-        ("DeepSeek", lambda prompt: openai_compatible_json(
-            deepseek_client, "deepseek-chat", prompt, "DeepSeek")),
     ]
 
 
