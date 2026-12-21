@@ -66,7 +66,8 @@ class AnalysisTests(unittest.TestCase):
                     "sentiment": "neutral", "importance": 1, "impact": "none"}
 
         with mock.patch.object(main, "analyze_gemini", fail), \
-                mock.patch.object(main, "analyze_openrouter", ok), \
+                mock.patch.object(main, "analyze_groq", ok), \
+                mock.patch.object(main, "analyze_openrouter", fail), \
                 mock.patch.object(main, "analyze_deepseek", fail):
             result = main.analyze_news("Title", "Summary")
         self.assertEqual(calls, ["fail", "ok"])
@@ -77,6 +78,7 @@ class AnalysisTests(unittest.TestCase):
             raise RuntimeError("down")
 
         with mock.patch.object(main, "analyze_gemini", fail), \
+                mock.patch.object(main, "analyze_groq", fail), \
                 mock.patch.object(main, "analyze_openrouter", fail), \
                 mock.patch.object(main, "analyze_deepseek", fail):
             result = main.analyze_news("Title", "Summary")

@@ -24,6 +24,7 @@ CHANNEL_ID = os.getenv("CHANNEL_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 
 # Optional Supabase history / duplicate detection.
 # When these are not set, the bot behaves exactly as before
@@ -47,6 +48,7 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
 # provider rate limits (Gemini free tier is ~15 requests/minute
 # and each post makes 2 AI calls).
 AI_PACE_SECONDS = float(os.getenv("AI_PACE_SECONDS", "5"))
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 client = (
     genai.Client(api_key=GEMINI_API_KEY)
@@ -71,6 +73,16 @@ deepseek_client = (
         max_retries=0
     )
     if DEEPSEEK_API_KEY else None
+)
+
+groq_client = (
+    OpenAI(
+        api_key=GROQ_API_KEY,
+        base_url="https://api.groq.com/openai/v1",
+        timeout=30,
+        max_retries=0
+    )
+    if GROQ_API_KEY else None
 )
 
 LAST_FILE = "last_post.txt"
@@ -388,16 +400,14 @@ def analyze_gemini(prompt):
 
 
 # ==================================
-# OPENROUTER MARKET ANALYSIS
+# OPENAI-COMPATIBLE MARKET ANALYSIS
 # ==================================
 
-def analyze_openrouter(prompt):
-
-    if not openrouter_client:
-        raise ValueError("OPENROUTER_API_KEY missing")
-
-    response = openrouter_client.chat.completions.create(
-        model=OPENROUTER_MODEL,
+def analyze_openai_compatible(client, model, prompt, provider_name):
+    if not client:
+        raise ValueError(f"{provider_name} API key missing")
+    response = client.chat.completions.create(
+        model=model,
         messages=[
             {
                 "role": "system",
@@ -406,19 +416,29 @@ def analyze_openrouter(prompt):
                     "Return only valid JSON."
                 )
             },
-            {
-                "role": "user",
-                "content": prompt
-            }
+            {"role": "user", "content": prompt}
         ],
         response_format={"type": "json_object"},
         temperature=0.1,
         max_tokens=400
     )
-
     return validate_analysis(
         parse_json(response.choices[0].message.content)
     )
+
+
+def analyze_groq(prompt):
+    return analyze_openai_compatible(
+        groq_client, GROQ_MODEL, prompt, "Groq")
+
+
+# ==================================
+# OPENROUTER MARKET ANALYSIS
+# ==================================
+
+def analyze_openrouter(prompt):
+    return analyze_openai_compatible(
+        openrouter_client, OPENROUTER_MODEL, prompt, "OpenRouter")
 
 
 # ==================================
@@ -426,33 +446,8 @@ def analyze_openrouter(prompt):
 # ==================================
 
 def analyze_deepseek(prompt):
-
-    if not deepseek_client:
-        raise ValueError("DEEPSEEK_API_KEY missing")
-
-    response = deepseek_client.chat.completions.create(
-        model="deepseek-chat",
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are a financial news analyst. "
-                    "Return only valid JSON."
-                )
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        response_format={"type": "json_object"},
-        temperature=0.1,
-        max_tokens=400
-    )
-
-    return validate_analysis(
-        parse_json(response.choices[0].message.content)
-    )
+    return analyze_openai_compatible(
+        deepseek_client, "deepseek-chat", prompt, "DeepSeek")
 
 
 # ==================================
@@ -465,6 +460,7 @@ def analyze_news(title, summary=""):
 
     providers = [
         ("Gemini", analyze_gemini),
+        ("Groq", analyze_groq),
         ("OpenRouter", analyze_openrouter),
         ("DeepSeek", analyze_deepseek)
     ]
@@ -585,6 +581,29 @@ Text:
 
         except Exception as e:
             print("Gemini Translation Error:", e)
+
+    # Groq
+    if groq_client:
+        try:
+            response = groq_client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Translate into natural Burmese only."
+                    },
+                    {
+                        "role": "user",
+                        "content": text
+                    }
+                ]
+            )
+            result = response.choices[0].message.content
+            if result:
+                print("Translation: Groq")
+                return result.strip()
+        except Exception as e:
+            print("Groq Error:", e)
 
     # OpenRouter
     if openrouter_client:
