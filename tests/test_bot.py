@@ -370,3 +370,13 @@ class EntertainmentWeatherTests(unittest.TestCase):
         for city in ("Yangon", "Mandalay", "Naypyidaw"):
             self.assertIn(city, names)
         self.assertGreaterEqual(len(main.WEATHER_CITIES), 10)
+
+
+class MessageFormatTests(unittest.TestCase):
+    def test_clean_html_card_escapes(self):
+        m = main.build_message("BBC WORLD", "A <b> & B", "မြန်မာ",
+                               "Politics • ⚪ Neutral • 🟢 LOW",
+                               "https://example.com/?a=1&b=2")
+        self.assertIn("<b>A &lt;b&gt; &amp; B</b>", m)
+        self.assertIn("<blockquote>", m)
+        self.assertIn('href="https://example.com/?a=1&amp;b=2"', m)
