@@ -1161,29 +1161,53 @@ def fetch_weather(lat, lon, days=7):
         return None
 
 
+def _weather_icon(code):
+    label = WEATHER_CODES.get(code, "🌦")
+    return label.split()[0]
+
+
 def weather_digest_text():
-    lines = ["", "🌦 မိုးလေဝသ (ဒီနေ့)"]
-    outlooks = []
+    """Compact weather block: big three detailed, the rest in
+    two short lines, 7-day outlook for Yangon only."""
+    data = {}
     for name, lat, lon in WEATHER_CITIES:
         d = fetch_weather(lat, lon)
+        if d:
+            data[name.split()[-1]] = d
+    if not data:
+        return ""
+    lines = ["", "🌦 WEATHER — ဒီနေ့", "━━━━━━━━━━━━━━━"]
+    for city in ("Yangon", "Mandalay", "Naypyidaw"):
+        d = data.get(city)
         if not d:
             continue
-        code = d["weather_code"][0]
         lines.append(
-            f"• {name}: {WEATHER_CODES.get(code, '🌦')} "
+            f"{_weather_icon(d['weather_code'][0])} {city}  "
             f"{d['temperature_2m_min'][0]:.0f}–"
-            f"{d['temperature_2m_max'][0]:.0f}°C, "
-            f"မိုးရွာနိုင်ခြေ {d['precipitation_probability_max'][0] or 0}%")
-        if len(outlooks) < 3:
-            week = []
-            for i in range(min(7, len(d["time"]))):
-                week.append(
-                    f"{d['time'][i][5:]} "
-                    f"{WEATHER_CODES.get(d['weather_code'][i], '').split()[0] if WEATHER_CODES.get(d['weather_code'][i]) else ''} "
-                    f"{d['temperature_2m_max'][i]:.0f}°")
-            outlooks.append(f"📅 {name} 7 ရက်: " + " | ".join(week))
-    lines.extend(outlooks)
-    return "\n".join(lines)
+            f"{d['temperature_2m_max'][0]:.0f}°C  "
+            f"🌧 {d['precipitation_probability_max'][0] or 0}%")
+    others = []
+    for name, lat, lon in WEATHER_CITIES[3:]:
+        city = name.split()[-1]
+        d = data.get(city)
+        if d:
+            others.append(
+                f"{city} {_weather_icon(d['weather_code'][0])}"
+                f"{d['temperature_2m_max'][0]:.0f}°")
+    if others:
+        lines.append("")
+        lines.append(" • ".join(others[:6]))
+        lines.append(" • ".join(others[6:]))
+    d = data.get("Yangon")
+    if d:
+        week = "  ".join(
+            f"{d['time'][i][8:]}/{d['time'][i][5:7]} "
+            f"{_weather_icon(d['weather_code'][i])}"
+            f"{d['temperature_2m_max'][i]:.0f}°"
+            for i in range(min(7, len(d["time"]))))
+        lines.append("")
+        lines.append(f"📅 Yangon 7-day: {week}")
+    return chr(10).join(lines)
 
 
 def maybe_send_weather_alerts(now=None):
