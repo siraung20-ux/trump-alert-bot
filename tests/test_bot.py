@@ -292,3 +292,46 @@ class ResearchTests(unittest.TestCase):
                 mock.patch.object(main, "record_news", return_value=True):
             main.process_news(entry("https://e/1"), "SRC", "")
         research.assert_not_called()
+
+
+class DigestTests(unittest.TestCase):
+    def rows(self):
+        return [
+            {"importance": 3, "burmese_title": "အရေးကြီးသတင်း",
+             "title": "Big", "impact": "Oil may rise."},
+            {"importance": 2, "burmese_title": "", "title": "Medium one"},
+            {"importance": 1, "title": "Small"},
+        ]
+
+    def test_format_digest(self):
+        text = main.format_digest(self.rows(), "2026-12-21")
+        self.assertIn("DAILY DIGEST", text)
+        self.assertIn("အရေးကြီးသတင်း", text)
+        self.assertIn("Medium one", text)
+        self.assertNotIn("Small", text)
+
+    def test_digest_sends_once_and_marks(self):
+        from datetime import datetime
+        now = datetime(2026, 12, 21, 21, 0, tzinfo=main.DIGEST_TZ)
+        with mock.patch.object(main, "supabase_enabled", return_value=True), \
+                mock.patch.object(main, "is_duplicate", return_value=False), \
+                mock.patch.object(main, "fetch_recent_news",
+                                  return_value=self.rows()), \
+                mock.patch.object(main, "send_telegram",
+                                  return_value=True) as send, \
+                mock.patch.object(main, "record_news",
+                                  return_value=True) as record:
+            self.assertTrue(main.maybe_send_daily_digest(now))
+        send.assert_called_once()
+        record.assert_called_once()
+
+    def test_digest_skips_before_hour_and_when_sent(self):
+        from datetime import datetime
+        morning = datetime(2026, 12, 21, 9, 0, tzinfo=main.DIGEST_TZ)
+        evening = datetime(2026, 12, 21, 21, 0, tzinfo=main.DIGEST_TZ)
+        with mock.patch.object(main, "supabase_enabled", return_value=True), \
+                mock.patch.object(main, "send_telegram") as send:
+            self.assertFalse(main.maybe_send_daily_digest(morning))
+            with mock.patch.object(main, "is_duplicate", return_value=True):
+                self.assertFalse(main.maybe_send_daily_digest(evening))
+        send.assert_not_called()
