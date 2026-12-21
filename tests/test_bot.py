@@ -346,3 +346,16 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(len(urls), len(set(urls)))
         self.assertEqual(len(files), len(set(files)))
         self.assertEqual(len(main.SOURCES), 6)
+
+
+class SupabaseUrlTests(unittest.TestCase):
+    def test_normalize(self):
+        n = main._normalize_supabase_url
+        self.assertEqual(n("https://x.supabase.co"),
+                         "https://x.supabase.co")
+        self.assertEqual(n("https://x.supabase.co/"),
+                         "https://x.supabase.co")
+        self.assertEqual(n("https://x.supabase.co/rest/v1"),
+                         "https://x.supabase.co")
+        self.assertEqual(n(" https://x.supabase.co/rest/v1/ "),
+                         "https://x.supabase.co")

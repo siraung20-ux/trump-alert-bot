@@ -50,7 +50,16 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 # Optional Supabase history / duplicate detection.
 # When these are not set, the bot behaves exactly as before
 # (last-link text files only) — the database is additive.
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+def _normalize_supabase_url(url):
+    """Accept the project URL with or without a /rest/v1 suffix."""
+    url = (url or "").strip().rstrip("/")
+    for suffix in ("/rest/v1", "/rest"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)].rstrip("/")
+    return url
+
+
+SUPABASE_URL = _normalize_supabase_url(os.getenv("SUPABASE_URL", ""))
 SUPABASE_KEY = (
     os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     or os.getenv("SUPABASE_KEY", "")
