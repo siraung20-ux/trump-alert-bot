@@ -1,37 +1,37 @@
-# Trump Social & Geopolitics News Tracker Telegram Bot
+# AI News Agent
 
-Donald Trump ၏ Truth Social post များနှင့် Al Jazeera သတင်းများကို track လုပ်ပြီး Telegram Channel သို့ auto-post လုပ်ပေးမည့် Bot ဖြစ်ပါသည်။
+A Telegram news agent that monitors global sources around the clock,
+analyses each story with AI, and publishes concise Burmese reports
+with market context.
+
+## Coverage
+
+- World politics and breaking news
+- Financial markets and cryptocurrency
+- Entertainment: K-drama, K-pop, music charts, hip-hop
+- Myanmar weather: daily outlook and severe-weather alerts
 
 ## Features
-- **Real-time Monitoring**: GitHub Actions ဖြင့် ၅ မိနစ်တစ်ကြိမ် အလိုအလျောက် စစ်ဆေးပေးခြင်း။
-- **AI Market Analysis**: Gemini → Groq → OpenRouter fallback chain ဖြင့် market relevance / category / sentiment / importance ကို JSON အဖြစ် ခွဲခြမ်းစိတ်ဖြာပေးခြင်း။ Provider တစ်ခုကျရင် နောက်တစ်ခုကို အလိုအလျောက် ပြောင်းသုံးသည်။
-- **Burmese Translation**: Headline ကို မြန်မာဘာသာ ပြန်ပေးခြင်း (ထို fallback chain ကိုပဲ သုံးသည်)။
-- **Auto-Post**: Telegram Channel ထဲသို့ format ကျစွာ ပို့ပေးခြင်း။
-- **News History & Duplicate Detection (optional)**: Supabase ချိတ်ထားလျှင် သတင်းတိုင်းကို history အဖြစ် သိမ်းပြီး ပို့ပြီးသား သတင်းကို ထပ်မပို့ပါ။ မချိတ်ထားလျှင် ယခင်အတိုင်း last-link text file များဖြင့်သာ အလုပ်လုပ်သည်။
 
-## How it runs
-- `main.py` — bot logic (RSS → AI analysis → Burmese translation → Telegram)
-- `.github/workflows/bot.yml` — ၅ မိနစ်တစ်ခါ schedule + manual dispatch
-- `last_post.txt` / `last_aljazeera.txt` — source တစ်ခုချင်းစီ၏ နောက်ဆုံး link (workflow က commit ပြန်လုပ်သည်)
-- `supabase/schema.sql` — history table schema
-- `tests/test_bot.py` — unit tests (`python -m unittest discover -s tests -v`)
+- **AI analysis** — category, sentiment, importance and market
+  impact for every story, with automatic provider failover
+- **Burmese reports** — natural-language translation in every post
+- **Research notes** — high-importance stories verified against
+  the source article before publishing
+- **Duplicate detection** — persistent news history, no repeats
+- **Daily digest** — an evening summary of the day's key stories
+  with the weather outlook
+- **Agent commands** — query the news archive from Telegram
+  (`/latest`, `/high`, `/digest`, `/search`)
 
-## Required GitHub Actions secrets
-- `BOT_TOKEN`, `CHANNEL_ID`
-- `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` (အနည်းဆုံး တစ်ခု)
-- Optional: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
+## Architecture
 
-## Supabase setup (optional, history + dedup အတွက်)
-1. Supabase project တစ်ခု ဆောက်ပါ။
-2. SQL editor တွင် `supabase/schema.sql` ကို run ပါ။
-3. Project URL နှင့် service-role key ကို GitHub repo secrets ထဲ `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` အဖြစ် ထည့်ပါ။ Key ကို code ထဲ / chat ထဲ မထည့်ပါနှင့်။
-4. နောက် workflow run ကစပြီး history စသိမ်းပါမည်။ Supabase မရလျှင်လည်း bot က ပုံမှန်အတိုင်း ဆက်အလုပ်လုပ်သည် (fail-open)။
+```
+RSS sources ──► AI analysis ──► Telegram channel
+                     │
+              news history (Postgres)
+                     │
+              commands webhook (serverless)
+```
 
-## Upgrade roadmap (AI News Agent)
-- [x] Backup + audit existing workflow and AI providers
-- [x] Supabase schema; connect without changing existing news flow
-- [x] Duplicate detection + news history
-- [x] Provider failover (timeouts + per-provider timing logs)
-- [ ] Agent reasoning and research tools
-- [ ] Telegram agent commands (requires an always-on host; GitHub Actions cron cannot listen for commands)
-- [ ] Deploy and monitor production workflow
+Built with Python, GitHub Actions, Supabase and Vercel.
