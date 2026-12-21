@@ -8,6 +8,8 @@ import hashlib
 import ipaddress
 import socket
 from urllib.parse import urlparse
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import requests
 import feedparser
 
@@ -1074,6 +1076,95 @@ def process_feed(rss_url, last_file, source_name):
 # ==================================
 # MAIN
 # ==================================
+# ==================================
+# DAILY DIGEST
+# ==================================
+# Once a day (after DIGEST_HOUR Yangon time) the agent posts a
+# summary of the day's HIGH/MEDIUM news from Supabase history.
+# A marker row in news_items prevents duplicate digests, so no
+# extra workflow schedule is needed: the first evening run sends it.
+
+DIGEST_HOUR = int(os.getenv("DIGEST_HOUR", "20"))
+DIGEST_TZ = ZoneInfo(os.getenv("DIGEST_TZ", "Asia/Yangon"))
+
+
+def fetch_recent_news(hours=24, limit=50):
+    if not supabase_enabled():
+        return []
+    since = (datetime.now(timezone.utc)
+             - timedelta(hours=hours)).isoformat()
+    try:
+        r = requests.get(
+            f"{SUPABASE_URL}/rest/v1/news_items",
+            headers=_supabase_headers(),
+            params={
+                "select": "source,title,burmese_title,link,category,"
+                          "sentiment,importance,impact,created_at",
+                "telegram_sent": "eq.true",
+                "source": "neq.DAILY DIGEST",
+                "created_at": f"gte.{since}",
+                "order": "importance.desc,created_at.desc",
+                "limit": str(limit),
+            },
+            timeout=10,
+        )
+        if not r.ok:
+            print("Digest fetch failed:", r.status_code, r.text[:300])
+            return []
+        return r.json()
+    except Exception as e:
+        print("Digest fetch error:", type(e).__name__, e)
+        return []
+
+
+def format_digest(rows, date_label):
+    high = [r for r in rows if r.get("importance") == 3][:5]
+    medium = [r for r in rows if r.get("importance") == 2][:5]
+    lines = [f"🗞 DAILY DIGEST — {date_label}",
+             f"ဒီနေ့ သတင်း {len(rows)} ခု ပို့ခဲ့ပါတယ်။", ""]
+    if high:
+        lines.append("🔴 HIGH importance")
+        for r in high:
+            title = r.get("burmese_title") or r.get("title", "")
+            lines.append(f"• {title[:200]}")
+            if r.get("impact"):
+                lines.append(f"  ↳ {r['impact'][:200]}")
+        lines.append("")
+    if medium:
+        lines.append("🟠 MEDIUM importance")
+        for r in medium:
+            title = r.get("burmese_title") or r.get("title", "")
+            lines.append(f"• {title[:200]}")
+        lines.append("")
+    if not high and not medium:
+        lines.append("ဒီနေ့ အရေးကြီးသတင်း မရှိခဲ့ပါ။")
+    return "\n".join(lines).strip()[:4000]
+
+
+def maybe_send_daily_digest(now=None):
+    if not supabase_enabled():
+        return False
+    now = now or datetime.now(DIGEST_TZ)
+    force = os.getenv("DIGEST_FORCE") == "1"
+    if not force and now.hour < DIGEST_HOUR:
+        return False
+    date_label = now.strftime("%Y-%m-%d")
+    marker_link = f"digest://{date_label}"
+    if is_duplicate(news_fingerprint(marker_link, "DAILY DIGEST")):
+        print("Daily digest already sent for", date_label)
+        return False
+    rows = fetch_recent_news()
+    if not rows:
+        print("Daily digest: no news in last 24h, skipping")
+        return False
+    sent = send_telegram(format_digest(rows, date_label))
+    if sent:
+        record_news("DAILY DIGEST", f"Daily digest {date_label}",
+                    marker_link, "", "", {}, True)
+        print("Daily digest sent for", date_label)
+    return sent
+
+
 
 def main():
     if not BOT_TOKEN or not CHANNEL_ID:
@@ -1095,6 +1186,8 @@ def main():
         ALJAZEERA_LAST_FILE,
         "BREAKING NEWS"
     )
+
+    maybe_send_daily_digest()
 
     print("=================================")
     print("BOT FINISHED")
