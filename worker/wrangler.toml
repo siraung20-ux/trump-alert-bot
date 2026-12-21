@@ -1,0 +1,3 @@
+name = "trump-news-agent-commands"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
