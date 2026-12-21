@@ -4,7 +4,7 @@ Donald Trump ၏ Truth Social post များနှင့် Al Jazeera သတ
 
 ## Features
 - **Real-time Monitoring**: GitHub Actions ဖြင့် ၅ မိနစ်တစ်ကြိမ် အလိုအလျောက် စစ်ဆေးပေးခြင်း။
-- **AI Market Analysis**: Gemini → OpenRouter → DeepSeek fallback chain ဖြင့် market relevance / category / sentiment / importance ကို JSON အဖြစ် ခွဲခြမ်းစိတ်ဖြာပေးခြင်း။ Provider တစ်ခုကျရင် နောက်တစ်ခုကို အလိုအလျောက် ပြောင်းသုံးသည်။
+- **AI Market Analysis**: Gemini → Groq → OpenRouter → DeepSeek fallback chain ဖြင့် market relevance / category / sentiment / importance ကို JSON အဖြစ် ခွဲခြမ်းစိတ်ဖြာပေးခြင်း။ Provider တစ်ခုကျရင် နောက်တစ်ခုကို အလိုအလျောက် ပြောင်းသုံးသည်။
 - **Burmese Translation**: Headline ကို မြန်မာဘာသာ ပြန်ပေးခြင်း (ထို fallback chain ကိုပဲ သုံးသည်)။
 - **Auto-Post**: Telegram Channel ထဲသို့ format ကျစွာ ပို့ပေးခြင်း။
 - **News History & Duplicate Detection (optional)**: Supabase ချိတ်ထားလျှင် သတင်းတိုင်းကို history အဖြစ် သိမ်းပြီး ပို့ပြီးသား သတင်းကို ထပ်မပို့ပါ။ မချိတ်ထားလျှင် ယခင်အတိုင်း last-link text file များဖြင့်သာ အလုပ်လုပ်သည်။
@@ -18,7 +18,7 @@ Donald Trump ၏ Truth Social post များနှင့် Al Jazeera သတ
 
 ## Required GitHub Actions secrets
 - `BOT_TOKEN`, `CHANNEL_ID`
-- `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` (အနည်းဆုံး တစ်ခု)
+- `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` (အနည်းဆုံး တစ်ခု)
 - Optional: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
 
 ## Supabase setup (optional, history + dedup အတွက်)
