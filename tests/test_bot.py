@@ -238,3 +238,57 @@ class FreshnessCapTests(unittest.TestCase):
             self.assertEqual(sent[-1], "https://e/25")
         finally:
             os.unlink(last_file)
+
+
+class ResearchTests(unittest.TestCase):
+    def setUp(self):
+        main._disabled_providers.clear()
+
+    def tearDown(self):
+        main._disabled_providers.clear()
+
+    def test_extract_article_text_strips_scripts(self):
+        html_doc = ("<html><script>evil()</script><style>x{}</style>"
+                    "<body><p>Real fact here.</p></body></html>")
+        text = main.extract_article_text(html_doc)
+        self.assertIn("Real fact here.", text)
+        self.assertNotIn("evil", text)
+
+    def test_private_url_blocked(self):
+        self.assertFalse(main._is_public_url("http://127.0.0.1/admin"))
+        self.assertFalse(main._is_public_url("ftp://example.com/x"))
+        self.assertEqual(main.fetch_article_text("http://localhost/x"), "")
+
+    def test_research_notes_formatted(self):
+        article = "word " * 100
+        data = {"key_facts": ["Fact A", "Fact B"],
+                "context": "Some context.", "caution": "Unconfirmed."}
+        with mock.patch.object(main, "fetch_article_text",
+                               return_value=article), \
+                mock.patch.object(main, "gemini_json", return_value=data):
+            notes = main.research_news("Title", "https://example.com/a")
+        self.assertIn("RESEARCH NOTES", notes)
+        self.assertIn("Fact A", notes)
+        self.assertIn("Unconfirmed.", notes)
+
+    def test_research_thin_article_skips_ai(self):
+        with mock.patch.object(main, "fetch_article_text",
+                               return_value="short"), \
+                mock.patch.object(main, "gemini_json") as ai:
+            self.assertEqual(
+                main.research_news("T", "https://example.com/a"), "")
+        ai.assert_not_called()
+
+    def test_research_only_for_high_importance(self):
+        low = {"market": False, "category": "other",
+               "sentiment": "neutral", "importance": 1,
+               "impact": "x", "burmese_title": "ခေါင်းစဉ်"}
+        with mock.patch.object(main, "is_duplicate", return_value=False), \
+                mock.patch.object(main, "analyze_and_translate",
+                                  return_value=(low, "ခေါင်းစဉ်")), \
+                mock.patch.object(main, "research_news") as research, \
+                mock.patch.object(main, "send_telegram",
+                                  return_value=True), \
+                mock.patch.object(main, "record_news", return_value=True):
+            main.process_news(entry("https://e/1"), "SRC", "")
+        research.assert_not_called()
