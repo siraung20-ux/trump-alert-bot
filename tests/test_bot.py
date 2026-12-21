@@ -342,7 +342,7 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(urls), len(set(urls)))
         self.assertEqual(len(files), len(set(files)))
-        self.assertEqual(len(main.SOURCES), 6)
+        self.assertEqual(len(main.SOURCES), 9)
 
 
 class SupabaseUrlTests(unittest.TestCase):
@@ -356,3 +356,17 @@ class SupabaseUrlTests(unittest.TestCase):
                          "https://x.supabase.co")
         self.assertEqual(n(" https://x.supabase.co/rest/v1/ "),
                          "https://x.supabase.co")
+
+
+class EntertainmentWeatherTests(unittest.TestCase):
+    def test_free_watch_links_legal(self):
+        t = main.free_watch_links("🎬 K-DRAMA / K-POP", "BTS comeback")
+        self.assertIn("viki.com", t)
+        self.assertIn("BTS Official", t)
+        self.assertEqual(main.free_watch_links("BBC WORLD", "x"), "")
+
+    def test_weather_cities_major(self):
+        names = " ".join(n for n, _, _ in main.WEATHER_CITIES)
+        for city in ("Yangon", "Mandalay", "Naypyidaw"):
+            self.assertIn(city, names)
+        self.assertGreaterEqual(len(main.WEATHER_CITIES), 10)
