@@ -47,7 +47,11 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
 # Seconds to wait between posts so a backlog burst does not trip
 # provider rate limits (Gemini free tier is ~15 requests/minute
 # and each post makes 2 AI calls).
-AI_PACE_SECONDS = float(os.getenv("AI_PACE_SECONDS", "5"))
+AI_PACE_SECONDS = float(os.getenv("AI_PACE_SECONDS", "3"))
+# Freshness cap: if a long gap left a big backlog, post only the
+# newest items instead of flooding the channel with stale news
+# and burning the whole AI quota in one run.
+MAX_POSTS_PER_RUN = int(os.getenv("MAX_POSTS_PER_RUN", "10"))
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 client = (
@@ -264,7 +268,8 @@ Return ONLY valid JSON with these fields:
   "category": "politics",
   "sentiment": "neutral",
   "importance": 1,
-  "impact": "Short explanation of possible market impact."
+  "impact": "Short explanation of possible market impact.",
+  "burmese_title": "Natural Burmese translation of the headline."
 }}
 
 RULES:
@@ -308,6 +313,10 @@ sentiment = neutral
 importance = 1
 
 7. Do not confuse speculation with confirmed facts.
+
+8. burmese_title:
+Translate the NEWS HEADLINE into natural, easy-to-understand
+Burmese. Keep names unchanged. Burmese only, no explanations.
 """
 
 
@@ -368,12 +377,15 @@ def validate_analysis(data):
         sentiment = "neutral"
         importance = 1
 
+    burmese_title = str(data.get("burmese_title", "") or "").strip()
+
     return {
         "market": market,
         "category": category,
         "sentiment": sentiment,
         "importance": importance,
-        "impact": impact[:400]
+        "impact": impact[:400],
+        "burmese_title": burmese_title[:500]
     }
 
 
@@ -392,7 +404,7 @@ def analyze_gemini(prompt):
         config={
             "response_mime_type": "application/json",
             "temperature": 0.1,
-            "max_output_tokens": 400
+            "max_output_tokens": 600
         }
     )
 
@@ -420,7 +432,7 @@ def analyze_openai_compatible(client, model, prompt, provider_name):
         ],
         response_format={"type": "json_object"},
         temperature=0.1,
-        max_tokens=400
+        max_tokens=600
     )
     return validate_analysis(
         parse_json(response.choices[0].message.content)
@@ -454,6 +466,22 @@ def analyze_deepseek(prompt):
 # MAIN ANALYSIS WITH FALLBACK
 # ==================================
 
+# Providers that hard-failed this run (quota, balance, dead model)
+# are skipped for the rest of the run instead of being retried
+# for every post.
+_disabled_providers = set()
+
+_HARD_FAILURE_MARKERS = (
+    "429", "402", "404", "RESOURCE_EXHAUSTED",
+    "Insufficient Balance", "unavailable for free", "quota",
+)
+
+
+def _is_hard_failure(error):
+    text = str(error)
+    return any(marker in text for marker in _HARD_FAILURE_MARKERS)
+
+
 def analyze_news(title, summary=""):
 
     prompt = market_prompt(title, summary)
@@ -466,6 +494,9 @@ def analyze_news(title, summary=""):
     ]
 
     for provider_name, provider_function in providers:
+
+        if provider_name in _disabled_providers:
+            continue
 
         started = time.monotonic()
         try:
@@ -483,6 +514,9 @@ def analyze_news(title, summary=""):
             elapsed = time.monotonic() - started
             print(f"{provider_name} Analysis Error ({elapsed:.1f}s): "
                   f"{type(e).__name__}: {e}")
+            if _is_hard_failure(e):
+                _disabled_providers.add(provider_name)
+                print(f"{provider_name} disabled for the rest of this run")
 
     print("ALL MARKET ANALYSIS PROVIDERS FAILED")
 
@@ -491,8 +525,22 @@ def analyze_news(title, summary=""):
         "category": "other",
         "sentiment": "unclear",
         "importance": 1,
-        "impact": "Analysis unavailable. All AI providers failed."
+        "impact": "Analysis unavailable. All AI providers failed.",
+        "burmese_title": ""
     }
+
+
+def analyze_and_translate(title, summary=""):
+    """One AI call per post: market analysis + Burmese headline.
+
+    Halves free-tier quota use versus separate analysis and
+    translation calls.
+    """
+    analysis = analyze_news(title, summary)
+    burmese_title = analysis.get("burmese_title", "").strip()
+    if not burmese_title:
+        burmese_title = "ဘာသာပြန်ရန် ယာယီမရရှိနိုင်ပါ။"
+    return analysis, burmese_title
 
 
 # ==================================
@@ -748,12 +796,9 @@ def process_news(entry, source_name, emoji):
         print("Skipped duplicate (already sent):", link)
         return True
 
-    # Market analysis
-    analysis = analyze_news(title, summary)
+    # Market analysis + Burmese translation in one AI call
+    analysis, mm = analyze_and_translate(title, summary)
     analysis_text = format_analysis(analysis)
-
-    # Burmese translation
-    mm = translate_burmese(title)
 
     message = f"""🚨 {source_name}
 
@@ -842,6 +887,13 @@ def process_feed(rss_url, last_file, source_name):
                 return
 
         new_posts.reverse()
+
+        if len(new_posts) > MAX_POSTS_PER_RUN:
+            skipped = len(new_posts) - MAX_POSTS_PER_RUN
+            new_posts = new_posts[-MAX_POSTS_PER_RUN:]
+            print(source_name,
+                  f"Skipping {skipped} stale backlog posts, "
+                  f"posting newest {MAX_POSTS_PER_RUN}")
 
         print(source_name, "New Posts:", len(new_posts))
 
