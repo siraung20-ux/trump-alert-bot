@@ -1255,7 +1255,7 @@ def matpe_digest_text():
             label = "အရည်အသွေးကောင်း" if grade == "SQ" else "ပုံမှန်"
             lines.append(
                 f"• မတ်ပဲဈေး ({label}): {viss:,} ကျပ်/ပိဿာ  "
-                f"(၂၂ ပိဿာ အိတ် {viss * 22:,} ကျပ်)")
+"")
         return chr(10).join(lines)
     except Exception as e:
         print("Matpe fetch error:", e)
@@ -1381,15 +1381,15 @@ def maybe_send_daily_digest(now=None):
         print("Daily digest: no news in last 24h, skipping")
         return False
     sent = send_telegram(format_digest(rows, date_label))
-    weather = weather_digest_text().strip()
-    if weather:
-        send_telegram(weather)
-    market = market_digest_text().strip()
-    if market:
-        send_telegram(market)
     if sent:
         record_news("DAILY DIGEST", f"Daily digest {date_label}",
                     marker_link, "", "", {}, True)
+        weather = weather_digest_text().strip()
+        if weather:
+            send_telegram(weather)
+        market = market_digest_text().strip()
+        if market:
+            send_telegram(market)
         print("Daily digest sent for", date_label)
     return sent
 
