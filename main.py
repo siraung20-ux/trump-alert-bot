@@ -25,32 +25,32 @@ ALJAZEERA_RSS = "https://www.aljazeera.com/xml/rss/all.xml"
 
 # (display name, RSS URL, last-post tracking file)
 SOURCES = [
-    ("TRUMP TRUTH UPDATE", RSS_URL, "last_post.txt"),
-    ("BREAKING NEWS", ALJAZEERA_RSS, "last_aljazeera.txt"),
+    ("TRUMP TRUTH UPDATE", RSS_URL, "state/last_post.txt"),
+    ("BREAKING NEWS", ALJAZEERA_RSS, "state/last_aljazeera.txt"),
     ("BBC WORLD", "https://feeds.bbci.co.uk/news/world/rss.xml",
-     "last_bbc.txt"),
+     "state/last_bbc.txt"),
     ("CNBC MARKETS",
      "https://www.cnbc.com/id/20910258/device/rss/rss.html",
-     "last_cnbc.txt"),
+     "state/last_cnbc.txt"),
     ("CRYPTO NEWS", "https://cointelegraph.com/rss",
-     "last_crypto.txt"),
+     "state/last_crypto.txt"),
     ("FEDERAL RESERVE",
      "https://www.federalreserve.gov/feeds/press_all.xml",
-     "last_fed.txt"),
+     "state/last_fed.txt"),
     ("🎬 K-DRAMA / K-POP", "https://www.soompi.com/feed",
-     "last_soompi.txt"),
+     "state/last_soompi.txt"),
     ("🎵 MUSIC / BILLBOARD", "https://www.billboard.com/feed/",
-     "last_billboard.txt"),
+     "state/last_billboard.txt"),
     ("🎤 RAP / HIP-HOP", "https://www.xxlmag.com/feed/",
-     "last_xxl.txt"),
+     "state/last_xxl.txt"),
     ("⚽ FOOTBALL", "https://feeds.bbci.co.uk/sport/football/rss.xml",
-     "last_football.txt"),
+     "state/last_football.txt"),
     ("⚽ TRANSFER NEWS", "https://www.skysports.com/rss/11095",
-     "last_transfer.txt"),
+     "state/last_transfer.txt"),
     ("🚀 TECH / TESLA / SPACEX", "https://techcrunch.com/feed/",
-     "last_tech.txt"),
+     "state/last_tech.txt"),
     ("🤖 AI NEWS", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
-     "last_ai.txt"),
+     "state/last_ai.txt"),
 ]
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -122,8 +122,8 @@ groq_client = (
     if GROQ_API_KEY else None
 )
 
-LAST_FILE = "last_post.txt"
-ALJAZEERA_LAST_FILE = "last_aljazeera.txt"
+LAST_FILE = "state/last_post.txt"
+ALJAZEERA_LAST_FILE = "state/last_aljazeera.txt"
 
 
 # ==================================
