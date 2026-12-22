@@ -10,6 +10,9 @@ with market context.
 - Financial markets and cryptocurrency
 - Entertainment: K-drama, K-pop, music charts, hip-hop
 - Myanmar weather: daily outlook and severe-weather alerts
+- Football and transfer news
+- Technology and AI: Tesla, SpaceX and the AI industry
+- Myanmar market prices: matpe, rice, gold and exchange rates
 
 ## Features
 

@@ -1,6 +1,4 @@
-// Telegram commands webhook on Vercel (free Hobby plan).
-// The GitHub Actions bot keeps posting news to the channel;
-// This function only answers commands in a private chat with the bot.
+// Telegram commands webhook.
 
 const HELP = [
   "🗞 News Agent commands",
@@ -13,14 +11,12 @@ const HELP = [
 ].join("\n");
 
 async function supabaseQuery(env, params) {
-  // Tolerate a SUPABASE_URL pasted with a trailing slash or /rest/v1 suffix
-  // (that exact paste caused a 404 in the GitHub Actions bot on 2026-12-21).
+  // Normalise the configured base URL.
   const base = (env.SUPABASE_URL || "")
     .replace(/\/+$/, "")
     .replace(/\/rest\/v1$/, "");
   const url = `${base}/rest/v1/news_items?${params}`;
   const headers = { apikey: env.SUPABASE_SERVICE_ROLE_KEY };
-  // Legacy JWT keys also need the Bearer header; new sb_secret_ keys don't.
   if (env.SUPABASE_SERVICE_ROLE_KEY.startsWith("eyJ")) {
     headers.Authorization = `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`;
   }

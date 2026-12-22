@@ -1477,7 +1477,7 @@ def main():
         raise SystemExit("BOT_TOKEN and CHANNEL_ID must be set")
 
     print("=================================")
-    print("TRUMP LIVE NEWS BOT STARTING")
+    print("MYANMAR AI NEWS AGENT STARTING")
     print("Supabase history:", "ON" if supabase_enabled() else "OFF")
     print("=================================")
 
