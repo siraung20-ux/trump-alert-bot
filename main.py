@@ -43,6 +43,10 @@ SOURCES = [
      "last_billboard.txt"),
     ("🎤 RAP / HIP-HOP", "https://www.xxlmag.com/feed/",
      "last_xxl.txt"),
+    ("⚽ FOOTBALL", "https://feeds.bbci.co.uk/sport/football/rss.xml",
+     "last_football.txt"),
+    ("⚽ TRANSFER NEWS", "https://www.skysports.com/rss/12040",
+     "last_transfer.txt"),
 ]
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -896,6 +900,20 @@ def valid_title(title):
 # ==================================
 
 
+def send_telegram_photo(photo_url, caption):
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
+            json={"chat_id": CHANNEL_ID, "photo": photo_url,
+                  "caption": caption[:1024], "parse_mode": "HTML"},
+            timeout=30)
+        print("Telegram photo:", r.status_code)
+        return r.ok
+    except Exception as e:
+        print("Telegram photo error:", e)
+        return False
+
+
 def build_message(source_name, title, mm, analysis_text, link,
                   watch_text=""):
     """Clean Telegram HTML card: electric header, bold headline,
@@ -953,7 +971,12 @@ def process_news(entry, source_name, emoji):
     message = build_message(source_name, title, mm, analysis_text,
                             link, watch_text)
 
-    sent = send_telegram(message, html_mode=True)
+    photo = ""
+    thumbs = getattr(entry, "media_thumbnail", None) or []
+    if thumbs:
+        photo = thumbs[0].get("url", "")
+    sent = (send_telegram_photo(photo, message) if photo
+            else send_telegram(message, html_mode=True))
 
     # News history (additive; failures here never block the flow)
     record_news(
