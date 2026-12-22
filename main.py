@@ -47,6 +47,10 @@ SOURCES = [
      "last_football.txt"),
     ("⚽ TRANSFER NEWS", "https://www.skysports.com/rss/12040",
      "last_transfer.txt"),
+    ("🚀 TECH / TESLA / SPACEX", "https://techcrunch.com/feed/",
+     "last_tech.txt"),
+    ("🤖 AI NEWS", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+     "last_ai.txt"),
 ]
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
