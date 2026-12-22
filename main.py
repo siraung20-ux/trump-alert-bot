@@ -45,7 +45,7 @@ SOURCES = [
      "last_xxl.txt"),
     ("⚽ FOOTBALL", "https://feeds.bbci.co.uk/sport/football/rss.xml",
      "last_football.txt"),
-    ("⚽ TRANSFER NEWS", "https://www.skysports.com/rss/12040",
+    ("⚽ TRANSFER NEWS", "https://www.skysports.com/rss/11095",
      "last_transfer.txt"),
     ("🚀 TECH / TESLA / SPACEX", "https://techcrunch.com/feed/",
      "last_tech.txt"),
