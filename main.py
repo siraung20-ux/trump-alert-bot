@@ -1210,6 +1210,31 @@ def weather_digest_text():
     return chr(10).join(lines)
 
 
+def matpe_digest_text():
+    """Myanmar black gram (matpe) price per viss + 22-viss bag.
+    Source: Bayintnaung daily summary. Fail-soft: empty on error."""
+    try:
+        r = requests.get("https://imconnect.yangonsolution.com/",
+                         timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        text = re.sub(r"<[^>]+>", " ", r.text)
+        prices = re.findall(
+            r"Black Matpe \(Urad\)\s*(FAQ|SQ)\s*([0-9,]+)", text)
+        if not prices:
+            return ""
+        lines = ["", "🌾 မတ်ပဲဈေး — ရန်ကုန် (Bayintnaung)",
+                 "━━━━━━━━━━━━━━━"]
+        for grade, price in prices[:2]:
+            viss = int(price.replace(",", ""))
+            label = "အရည်အသွေးကောင်း" if grade == "SQ" else "ပုံမှန်"
+            lines.append(
+                f"• မတ်ပဲဈေး ({label}): {viss:,} ကျပ်/ပိဿာ  "
+                f"(၂၂ ပိဿာ အိတ် {viss * 22:,} ကျပ်)")
+        return chr(10).join(lines)
+    except Exception as e:
+        print("Matpe fetch error:", e)
+        return ""
+
+
 def maybe_send_weather_alerts(now=None):
     """Severe weather (storm/heavy rain/strong wind) alert,
     at most once per city per day."""
@@ -1329,7 +1354,8 @@ def maybe_send_daily_digest(now=None):
         print("Daily digest: no news in last 24h, skipping")
         return False
     sent = send_telegram(format_digest(rows, date_label)
-                         + weather_digest_text())
+                         + weather_digest_text()
+                         + matpe_digest_text())
     if sent:
         record_news("DAILY DIGEST", f"Daily digest {date_label}",
                     marker_link, "", "", {}, True)
