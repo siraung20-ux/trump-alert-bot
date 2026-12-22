@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI News Agent</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg:#050914; --card:#0a1226; --line:#123;
+    --electric:#00c2ff; --electric2:#2f7bff;
+    --text:#eef4ff; --muted:#8fa3c8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:16px 14px 40px}
+  header{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+  .bolt{font-size:26px;filter:drop-shadow(0 0 8px var(--electric))}
+  h1{font-size:22px;letter-spacing:.4px}
+  h1 span{color:var(--electric)}
+  .sub{color:var(--muted);font-size:13px;margin:2px 0 14px 38px}
+  .search{width:100%;padding:12px 14px;border-radius:14px;
+    background:var(--card);border:1px solid var(--electric2);
+    color:var(--text);font-size:15px;outline:none;
+    box-shadow:0 0 0 1px rgba(0,194,255,.15),0 0 18px rgba(0,194,255,.12)}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:14px 2px;
+    scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;padding:8px 14px;border-radius:999px;
+    border:1px solid var(--line);background:var(--card);
+    color:var(--muted);font-size:13px;cursor:pointer}
+  .chip.on{color:#00131f;background:linear-gradient(90deg,var(--electric),var(--electric2));
+    border-color:transparent;font-weight:700;
+    box-shadow:0 0 16px rgba(0,194,255,.45)}
+  .card{background:var(--card);border:1px solid rgba(0,194,255,.35);
+    border-radius:18px;padding:16px;margin-bottom:14px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.04),0 6px 24px rgba(0,0,0,.45)}
+  .meta{display:flex;justify-content:space-between;gap:8px;
+    font-size:11px;letter-spacing:.6px;text-transform:uppercase;
+    color:var(--electric);margin-bottom:8px}
+  .meta .time{color:var(--muted);text-transform:none;letter-spacing:0}
+  .title{font-size:16px;font-weight:700;line-height:1.45}
+  .mm{margin-top:8px;font-size:15px;line-height:1.6;color:#d7e6ff}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .tag{font-size:11px;padding:4px 10px;border-radius:999px;
+    border:1px solid var(--line);color:var(--muted)}
+  .tag.high{color:#ff6b6b;border-color:rgba(255,107,107,.5)}
+  .tag.med{color:#ffd166;border-color:rgba(255,209,102,.5)}
+  .impact{margin-top:10px;font-size:13px;line-height:1.55;color:var(--muted);
+    border-left:3px solid var(--electric);padding-left:10px}
+  .src{display:inline-block;margin-top:12px;font-size:13px;
+    color:var(--electric);text-decoration:none;font-weight:600}
+  .empty{text-align:center;color:var(--muted);padding:60px 20px;line-height:1.7}
+</style>
+</head>
+<body>
+<header><div class="bolt">⚡</div><h1>AI <span>News</span> Agent</h1></header>
+<div class="sub">မြန်မာဘာသာဖြင့် သတင်းများ • Live updates</div>
+<input class="search" id="q" type="search" placeholder="🔎 Search news…">
+<div class="chips" id="chips"></div>
+<div id="list"><div class="empty">Loading…</div></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const CATS = [
+  ["all","All"],["politics","🏛 Politics"],["war_conflict","⚔️ Conflict"],
+  ["economy_trade","💹 Economy"],["crypto","₿ Crypto"],
+  ["financial_markets","📈 Markets"],["entertainment","🎬 Entertainment"],
+  ["weather","🌦 Weather"],["other","Other"]
+];
+let cat = "all", timer = null;
+const chipsEl = document.getElementById("chips");
+const listEl = document.getElementById("list");
+const qEl = document.getElementById("q");
+
+CATS.forEach(([id,label])=>{
+  const b=document.createElement("button");
+  b.className="chip"+(id==="all"?" on":""); b.textContent=label;
+  b.onclick=()=>{cat=id;
+    document.querySelectorAll(".chip").forEach(c=>c.classList.remove("on"));
+    b.classList.add("on"); load();};
+  chipsEl.appendChild(b);
+});
+qEl.addEventListener("input",()=>{clearTimeout(timer);
+  timer=setTimeout(load,400);});
+
+const esc=s=>(s||"").replace(/[&<>"']/g,c=>(
+  {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const imp=i=>i===3?["🔴 HIGH","high"]:i===2?["🟡 MEDIUM","med"]:["🟢 LOW",""];
+const sent=s=>({bullish:"🟢 Bullish",bearish:"🔴 Bearish",
+  neutral:"⚪ Neutral"})[s]||"";
+const ago=t=>{const m=Math.max(1,Math.round((Date.now()-new Date(t))/60000));
+  return m<60?m+"m ago":m<1440?Math.round(m/60)+"h ago":
+  Math.round(m/1440)+"d ago";};
+
+async function load(){
+  listEl.innerHTML='<div class="empty">Loading…</div>';
+  try{
+    const p=new URLSearchParams({category:cat});
+    if(qEl.value.trim())p.set("q",qEl.value.trim());
+    const r=await fetch("/api/news?"+p);
+    const d=await r.json();
+    if(!d.items||!d.items.length){
+      listEl.innerHTML='<div class="empty">သတင်း မရှိသေးပါ။<br>No news yet — check back soon.</div>';
+      return;
+    }
+    listEl.innerHTML=d.items.map(n=>{
+      const [il,ic]=imp(n.importance);
+      return `<article class="card">
+        <div class="meta"><span>${esc(n.source)}</span>
+        <span class="time">${ago(n.created_at)}</span></div>
+        <div class="title">${esc(n.title)}</div>
+        ${n.burmese_title?`<div class="mm">🇲🇲 ${esc(n.burmese_title)}</div>`:""}
+        <div class="tags"><span class="tag ${ic}">${il}</span>
+        ${sent(n.sentiment)?`<span class="tag">${sent(n.sentiment)}</span>`:""}
+        ${n.category?`<span class="tag">${esc(n.category)}</span>`:""}</div>
+        ${n.impact?`<div class="impact">${esc(n.impact)}</div>`:""}
+        ${n.link&&n.link.startsWith("http")?
+          `<a class="src" href="${esc(n.link)}" target="_blank" rel="noopener">🔗 Source</a>`:""}
+      </article>`;}).join("");
+  }catch(e){
+    listEl.innerHTML='<div class="empty">Connection error.<br>Pull to retry.</div>';
+  }
+}
+load();
+</script>
+</body>
+</html>
