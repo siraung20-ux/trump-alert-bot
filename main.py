@@ -1400,6 +1400,22 @@ def market_digest_text():
                       f"• ကမ္ဘာ့ရွှေ: ${price:,.0f} / အောင်စ"]
     except Exception as e:
         print("Gold fetch error:", e)
+    try:
+        fx = requests.get(
+            "https://api.exchangerate-api.com/v4/latest/USD",
+            timeout=15).json().get("rates", {})
+        mmk = fx.get("MMK")
+        if mmk:
+            lines += ["", "💵 ငွေလဲနှုန်း (ရည်ညွှန်း)", "━━━━━━━━━━━━━━━",
+                      f"• 1 USD = {mmk:,.0f} ကျပ်"]
+            for code, label in [("THB", "ထိုင်းဘတ်"), ("SGD", "စင်ကာပူဒေါ်လာ"),
+                                ("CNY", "တရုတ်ယွမ်")]:
+                if fx.get(code):
+                    lines.append(f"• 1 {code} ({label}) = "
+                                 f"{mmk / fx[code]:,.0f} ကျပ်")
+    except Exception as e:
+        print("FX fetch error:", e)
+    lines += ["", "⚠️ မှတ်ချက်: အချိန်နှင့်တပြေးညီ ဈေးပြောင်းလဲနိုင်ပါတယ်။"]
     return chr(10).join(lines) if len(lines) > 2 else ""
 
 
