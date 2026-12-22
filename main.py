@@ -1353,15 +1353,70 @@ def maybe_send_daily_digest(now=None):
     if not rows:
         print("Daily digest: no news in last 24h, skipping")
         return False
-    sent = send_telegram(format_digest(rows, date_label)
-                         + weather_digest_text()
-                         + matpe_digest_text())
+    sent = send_telegram(format_digest(rows, date_label))
+    weather = weather_digest_text().strip()
+    if weather:
+        send_telegram(weather)
+    market = market_digest_text().strip()
+    if market:
+        send_telegram(market)
     if sent:
         record_news("DAILY DIGEST", f"Daily digest {date_label}",
                     marker_link, "", "", {}, True)
         print("Daily digest sent for", date_label)
     return sent
 
+
+
+def market_digest_text():
+    """Categorized market block: matpe, rice, gold. Fail-soft."""
+    lines = ["💹 ဈေးကွက် — ဒီနေ့", "━━━━━━━━━━━━━━━"]
+    matpe = matpe_digest_text().strip()
+    if matpe:
+        lines.append(matpe)
+    try:
+        r = requests.get("https://wisarra.com/en/market-price",
+                         timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        text = re.sub(r"<[^>]+>", " ", r.text)
+        text = re.sub(r"\s+", " ", text)
+        rice = []
+        for label, pat in [
+                ("ရွှေဘိုပေါ်ဆန်း", r"Rice \(Shwebo Paw San\)[^0-9]*(\d+)\s+(\d+)"),
+                ("ဧည့်မထ", r"Rice \(Emata 25%\)[^0-9]*(\d+)\s+(\d+)")]:
+            m = re.search(pat, text)
+            if m:
+                rice.append(f"• {label}: {int(m.group(1)):,}–"
+                            f"{int(m.group(2)):,} ကျပ်/အိတ်")
+        if rice:
+            lines += ["", "🍚 ဆန်ဈေး — ရန်ကုန်", "━━━━━━━━━━━━━━━"] + rice
+    except Exception as e:
+        print("Rice fetch error:", e)
+    try:
+        g = requests.get("https://api.gold-api.com/price/XAU",
+                         timeout=15).json()
+        price = g.get("price")
+        if price:
+            lines += ["", "🥇 ရွှေဈေး", "━━━━━━━━━━━━━━━",
+                      f"• ကမ္ဘာ့ရွှေ: ${price:,.0f} / အောင်စ"]
+    except Exception as e:
+        print("Gold fetch error:", e)
+    try:
+        fx = requests.get(
+            "https://api.exchangerate-api.com/v4/latest/USD",
+            timeout=15).json().get("rates", {})
+        mmk = fx.get("MMK")
+        if mmk:
+            lines += ["", "💵 ငွေလဲနှုန်း (ရည်ညွှန်း)", "━━━━━━━━━━━━━━━",
+                      f"• 1 USD = {mmk:,.0f} ကျပ်"]
+            for code, label in [("THB", "ထိုင်းဘတ်"), ("SGD", "စင်ကာပူဒေါ်လာ"),
+                                ("CNY", "တရုတ်ယွမ်")]:
+                if fx.get(code):
+                    lines.append(f"• 1 {code} ({label}) = "
+                                 f"{mmk / fx[code]:,.0f} ကျပ်")
+    except Exception as e:
+        print("FX fetch error:", e)
+    lines += ["", "⚠️ မှတ်ချက်: အချိန်နှင့်တပြေးညီ ဈေးပြောင်းလဲနိုင်ပါတယ်။"]
+    return chr(10).join(lines) if len(lines) > 2 else ""
 
 
 def maybe_send_matpe_morning(now=None):
@@ -1375,7 +1430,7 @@ def maybe_send_matpe_morning(now=None):
     marker_link = f"matpe://{date_label}"
     if is_duplicate(news_fingerprint(marker_link, "MATPE PRICE")):
         return False
-    text = matpe_digest_text().strip()
+    text = market_digest_text().strip()
     if not text:
         return False
     sent = send_telegram(text)
