@@ -1401,18 +1401,22 @@ def market_digest_text():
     except Exception as e:
         print("Gold fetch error:", e)
     try:
-        fx = requests.get(
-            "https://api.exchangerate-api.com/v4/latest/USD",
-            timeout=15).json().get("rates", {})
-        mmk = fx.get("MMK")
-        if mmk:
-            lines += ["", "💵 ငွေလဲနှုန်း (ရည်ညွှန်း)", "━━━━━━━━━━━━━━━",
-                      f"• 1 USD = {mmk:,.0f} ကျပ်"]
+        r = requests.get("https://etcurrency.com/usd-to-mmk-black-market",
+                         timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        buy = re.search(r'Buy Rate.{0,40}value\\?":([0-9.]+)', r.text)
+        sell = re.search(r'Sell Rate.{0,40}value\\?":([0-9.]+)', r.text)
+        if buy and sell:
+            usd = float(buy.group(1))
+            lines += ["", "💵 ငွေလဲနှုန်း (ပြင်ပပေါက်ဈေး)", "━━━━━━━━━━━━━━━",
+                      f"• 1 USD ဝယ် {usd:,.0f} / ရောင်း {float(sell.group(1)):,.0f} ကျပ်"]
+            fx = requests.get(
+                "https://api.exchangerate-api.com/v4/latest/USD",
+                timeout=15).json().get("rates", {})
             for code, label in [("THB", "ထိုင်းဘတ်"), ("SGD", "စင်ကာပူဒေါ်လာ"),
                                 ("CNY", "တရုတ်ယွမ်")]:
                 if fx.get(code):
                     lines.append(f"• 1 {code} ({label}) = "
-                                 f"{mmk / fx[code]:,.0f} ကျပ်")
+                                 f"{usd / fx[code]:,.0f} ကျပ်")
     except Exception as e:
         print("FX fetch error:", e)
     lines += ["", "⚠️ မှတ်ချက်: အချိန်နှင့်တပြေးညီ ဈေးပြောင်းလဲနိုင်ပါတယ်။"]
@@ -1424,7 +1428,7 @@ def maybe_send_matpe_morning(now=None):
     if not supabase_enabled():
         return False
     now = now or datetime.now(DIGEST_TZ)
-    if now.hour < 10:
+    if now.hour != 10:
         return False
     date_label = now.strftime("%Y-%m-%d")
     marker_link = f"matpe://{date_label}"
