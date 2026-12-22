@@ -1279,7 +1279,7 @@ def maybe_send_weather_alerts(now=None):
         if code not in SEVERE_CODES and wind < 50:
             continue
         marker = f"weather://{date_label}/{name.split()[-1]}"
-        if is_duplicate(news_fingerprint(marker, "WEATHER ALERT")):
+        if is_duplicate(news_fingerprint(marker, f"Weather alert {name} {date_label}")):
             continue
         alerts.append((name, code, wind, marker))
     if not alerts:
@@ -1373,7 +1373,7 @@ def maybe_send_daily_digest(now=None):
         return False
     date_label = now.strftime("%Y-%m-%d")
     marker_link = f"digest://{date_label}"
-    if is_duplicate(news_fingerprint(marker_link, "DAILY DIGEST")):
+    if is_duplicate(news_fingerprint(marker_link, f"Daily digest {date_label}")):
         print("Daily digest already sent for", date_label)
         return False
     rows = fetch_recent_news()
@@ -1459,7 +1459,7 @@ def maybe_send_matpe_morning(now=None):
         return False
     date_label = now.strftime("%Y-%m-%d")
     marker_link = f"matpe://{date_label}"
-    if is_duplicate(news_fingerprint(marker_link, "MATPE PRICE")):
+    if is_duplicate(news_fingerprint(marker_link, f"Matpe price {date_label}")):
         return False
     text = market_digest_text().strip()
     if not text:
