@@ -1364,6 +1364,28 @@ def maybe_send_daily_digest(now=None):
 
 
 
+def maybe_send_matpe_morning(now=None):
+    """Matpe price post once a day, first run at/after 10:00 Yangon."""
+    if not supabase_enabled():
+        return False
+    now = now or datetime.now(DIGEST_TZ)
+    if now.hour < 10:
+        return False
+    date_label = now.strftime("%Y-%m-%d")
+    marker_link = f"matpe://{date_label}"
+    if is_duplicate(news_fingerprint(marker_link, "MATPE PRICE")):
+        return False
+    text = matpe_digest_text().strip()
+    if not text:
+        return False
+    sent = send_telegram(text)
+    if sent:
+        record_news("MATPE PRICE", f"Matpe price {date_label}",
+                    marker_link, "", "", {}, True)
+        print("Matpe morning price sent for", date_label)
+    return sent
+
+
 def main():
     if not BOT_TOKEN or not CHANNEL_ID:
         raise SystemExit("BOT_TOKEN and CHANNEL_ID must be set")
@@ -1381,6 +1403,7 @@ def main():
             print(source_name, "feed error:", type(e).__name__, e)
 
     maybe_send_weather_alerts()
+    maybe_send_matpe_morning()
     maybe_send_daily_digest()
 
     print("=================================")
