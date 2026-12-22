@@ -83,17 +83,10 @@ SUPABASE_KEY = (
 MAX_BACKLOG_POSTS = 10
 
 GEMINI_MODEL = "gemini-2.5-flash"
-# The old deepseek/deepseek-chat:free slug no longer exists on
-# OpenRouter (404). The free router picks an available free model,
-# so this keeps working as the free lineup rotates.
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
-# Seconds to wait between posts so a backlog burst does not trip
-# provider rate limits (Gemini free tier is ~15 requests/minute
-# and each post makes 2 AI calls).
+# Pace posts to respect provider rate limits.
 AI_PACE_SECONDS = float(os.getenv("AI_PACE_SECONDS", "3"))
-# Freshness cap: if a long gap left a big backlog, post only the
-# newest items instead of flooding the channel with stale news
-# and burning the whole AI quota in one run.
+# Freshness cap for large backlogs.
 MAX_POSTS_PER_RUN = int(os.getenv("MAX_POSTS_PER_RUN", "10"))
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -122,8 +115,6 @@ groq_client = (
     if GROQ_API_KEY else None
 )
 
-LAST_FILE = "state/last_post.txt"
-ALJAZEERA_LAST_FILE = "state/last_aljazeera.txt"
 
 
 # ==================================
@@ -203,9 +194,9 @@ def is_duplicate(fingerprint):
         )
         if r.ok:
             return len(r.json()) > 0
-        print("Supabase duplicate check failed:", r.status_code)
+        print("History check failed:", r.status_code)
     except Exception as e:
-        print("Supabase duplicate check error:", type(e).__name__, e)
+        print("History check error:", type(e).__name__)
     return False
 
 
@@ -241,10 +232,10 @@ def record_news(source_name, title, link, summary, burmese_title,
             timeout=10,
         )
         if not r.ok:
-            print("Supabase record failed:", r.status_code, r.text[:300])
+            print("History record failed:", r.status_code)
         return r.ok
     except Exception as e:
-        print("Supabase record error:", type(e).__name__, e)
+        print("History record error:", type(e).__name__)
         return False
 
 
@@ -502,9 +493,7 @@ def analyze_openrouter(prompt):
 # MAIN ANALYSIS WITH FALLBACK
 # ==================================
 
-# Providers that hard-failed this run (quota, balance, dead model)
-# are skipped for the rest of the run instead of being retried
-# for every post.
+# Providers that hard-failed this run are skipped thereafter.
 _disabled_providers = set()
 
 _HARD_FAILURE_MARKERS = (
@@ -539,21 +528,19 @@ def analyze_news(title, summary=""):
             result = provider_function(prompt)
 
             elapsed = time.monotonic() - started
-            print(f"Market Analysis: {provider_name} SUCCESS ({elapsed:.1f}s)")
-            print("Result:", result)
+            print(f"Analysis ok ({elapsed:.1f}s)")
 
             return result
 
         except Exception as e:
 
             elapsed = time.monotonic() - started
-            print(f"{provider_name} Analysis Error ({elapsed:.1f}s): "
-                  f"{type(e).__name__}: {e}")
+            print(f"Analysis provider error ({elapsed:.1f}s): {type(e).__name__}")
             if _is_hard_failure(e):
                 _disabled_providers.add(provider_name)
-                print(f"{provider_name} disabled for the rest of this run")
+                print("Provider disabled for this run")
 
-    print("ALL MARKET ANALYSIS PROVIDERS FAILED")
+    print("Analysis unavailable")
 
     return {
         "market": False,
@@ -566,11 +553,7 @@ def analyze_news(title, summary=""):
 
 
 def analyze_and_translate(title, summary=""):
-    """One AI call per post: market analysis + Burmese headline.
-
-    Halves free-tier quota use versus separate analysis and
-    translation calls.
-    """
+    """One AI call per post: analysis + Burmese headline."""
     analysis = analyze_news(title, summary)
     burmese_title = analysis.get("burmese_title", "").strip()
     if not burmese_title:
@@ -623,92 +606,6 @@ def format_analysis(result):
     )
 
 
-# ==================================
-# BURMESE TRANSLATION
-# ==================================
-
-def translate_burmese(text):
-
-    if not text:
-        return ""
-
-    # Gemini
-    if client:
-        try:
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=f"""
-Translate into natural Burmese.
-
-Rules:
-- Burmese only
-- Keep names unchanged
-- No explanations
-- Preserve the original meaning
-- Use natural, easy-to-understand Burmese
-
-Text:
-{text}
-"""
-            )
-
-            if response.text:
-                print("Translation: Gemini")
-                return response.text.strip()
-
-        except Exception as e:
-            print("Gemini Translation Error:", e)
-
-    # Groq
-    if groq_client:
-        try:
-            response = groq_client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Translate into natural Burmese only."
-                    },
-                    {
-                        "role": "user",
-                        "content": text
-                    }
-                ]
-            )
-            result = response.choices[0].message.content
-            if result:
-                print("Translation: Groq")
-                return result.strip()
-        except Exception as e:
-            print("Groq Error:", e)
-
-    # OpenRouter
-    if openrouter_client:
-        try:
-            response = openrouter_client.chat.completions.create(
-                model=OPENROUTER_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Translate into natural Burmese only."
-                    },
-                    {
-                        "role": "user",
-                        "content": text
-                    }
-                ]
-            )
-
-            result = response.choices[0].message.content
-
-            if result:
-                print("Translation: OpenRouter")
-                return result.strip()
-
-        except Exception as e:
-            print("OpenRouter Error:", e)
-
-    return "ဘာသာပြန်ရန် ယာယီမရရှိနိုင်ပါ။"
 
 
 
@@ -747,7 +644,7 @@ def extract_article_text(html_text, limit=6000):
 
 def fetch_article_text(url):
     if not _is_public_url(url):
-        print("Research: blocked non-public URL:", url)
+        print("Research: blocked URL")
         return ""
     try:
         r = requests.get(
@@ -756,11 +653,11 @@ def fetch_article_text(url):
             timeout=10,
         )
         if not r.ok:
-            print("Research fetch failed:", r.status_code, url)
+            print("Research fetch failed:", r.status_code)
             return ""
         return extract_article_text(r.text[:500_000])
     except Exception as e:
-        print("Research fetch error:", type(e).__name__, e)
+        print("Research fetch error:", type(e).__name__)
         return ""
 
 
@@ -827,11 +724,10 @@ def research_news(title, link):
                 lines.append(context[:500])
             if caution:
                 lines.append(f"⚠️ {caution[:300]}")
-            print(f"Research: {provider_name} SUCCESS")
+            print("Research ok")
             return "\n".join(lines)
         except Exception as e:
-            print(f"Research {provider_name} Error: "
-                  f"{type(e).__name__}: {e}")
+            print("Research provider error:", type(e).__name__)
             if _is_hard_failure(e):
                 _disabled_providers.add(provider_name)
     return ""
@@ -858,12 +754,12 @@ def send_telegram(message, html_mode=False):
         print("Telegram:", r.status_code)
 
         if not r.ok:
-            print("Telegram Error:", r.text)
+            print("Telegram error:", r.status_code)
 
         return r.ok
 
     except Exception as e:
-        print("Telegram Error:", e)
+        print("Telegram error:", type(e).__name__)
         return False
 
 
@@ -914,7 +810,7 @@ def send_telegram_photo(photo_url, caption):
         print("Telegram photo:", r.status_code)
         return r.ok
     except Exception as e:
-        print("Telegram photo error:", e)
+        print("Telegram photo error:", type(e).__name__)
         return False
 
 
@@ -937,7 +833,7 @@ def build_message(source_name, title, mm, analysis_text, link,
     )
 
 
-def process_news(entry, source_name, emoji):
+def process_news(entry, source_name, emoji=""):
 
     title = getattr(entry, "title", "").strip()
 
@@ -957,7 +853,7 @@ def process_news(entry, source_name, emoji):
     # Duplicate detection (history in Supabase). A duplicate counts
     # as handled so last-link tracking can still advance.
     if is_duplicate(news_fingerprint(link, title)):
-        print("Skipped duplicate (already sent):", link)
+        print("Skipped duplicate")
         return True
 
     # Market analysis + Burmese translation in one AI call
@@ -989,10 +885,10 @@ def process_news(entry, source_name, emoji):
     )
 
     if sent:
-        print(source_name, "Sent:", link)
+        print(source_name, "sent")
         return True
 
-    print(source_name, "Failed to send:", link)
+    print(source_name, "send failed")
     return False
 
 
@@ -1094,10 +990,6 @@ def process_feed(rss_url, last_file, source_name):
 
 
 # ==================================
-# MAIN
-# ==================================
-
-# ==================================
 # ENTERTAINMENT: legal free-watch links
 # ==================================
 # Only official/legal free services are linked (no pirated
@@ -1184,7 +1076,7 @@ def fetch_weather(lat, lon, days=7):
             return None
         return r.json().get("daily")
     except Exception as e:
-        print("Weather fetch error:", e)
+        print("Weather fetch error:", type(e).__name__)
         return None
 
 
@@ -1238,8 +1130,7 @@ def weather_digest_text():
 
 
 def matpe_digest_text():
-    """Myanmar black gram (matpe) price per viss + 22-viss bag.
-    Source: Bayintnaung daily summary. Fail-soft: empty on error."""
+    """Myanmar black gram (matpe) price per viss. Fail-soft."""
     try:
         r = requests.get("https://imconnect.yangonsolution.com/",
                          timeout=15, headers={"User-Agent": "Mozilla/5.0"})
@@ -1253,12 +1144,10 @@ def matpe_digest_text():
         for grade, price in prices[:2]:
             viss = int(price.replace(",", ""))
             label = "အရည်အသွေးကောင်း" if grade == "SQ" else "ပုံမှန်"
-            lines.append(
-                f"• မတ်ပဲဈေး ({label}): {viss:,} ကျပ်/ပိဿာ  "
-"")
+            lines.append(f"• မတ်ပဲဈေး ({label}): {viss:,} ကျပ်/ပိဿာ")
         return chr(10).join(lines)
     except Exception as e:
-        print("Matpe fetch error:", e)
+        print("Matpe fetch error:", type(e).__name__)
         return ""
 
 
@@ -1332,11 +1221,11 @@ def fetch_recent_news(hours=24, limit=50):
             timeout=10,
         )
         if not r.ok:
-            print("Digest fetch failed:", r.status_code, r.text[:300])
+            print("Digest fetch failed:", r.status_code)
             return []
         return r.json()
     except Exception as e:
-        print("Digest fetch error:", type(e).__name__, e)
+        print("Digest fetch error:", type(e).__name__)
         return []
 
 
@@ -1417,7 +1306,7 @@ def market_digest_text():
         if rice:
             lines += ["", "🍚 ဆန်ဈေး — ရန်ကုန်", "━━━━━━━━━━━━━━━"] + rice
     except Exception as e:
-        print("Rice fetch error:", e)
+        print("Rice fetch error:", type(e).__name__)
     try:
         g = requests.get("https://api.gold-api.com/price/XAU",
                          timeout=15).json()
@@ -1426,7 +1315,7 @@ def market_digest_text():
             lines += ["", "🥇 ရွှေဈေး", "━━━━━━━━━━━━━━━",
                       f"• ကမ္ဘာ့ရွှေ: ${price:,.0f} / အောင်စ"]
     except Exception as e:
-        print("Gold fetch error:", e)
+        print("Gold fetch error:", type(e).__name__)
     try:
         r = requests.get("https://etcurrency.com/usd-to-mmk-black-market",
                          timeout=15, headers={"User-Agent": "Mozilla/5.0"})
@@ -1445,7 +1334,7 @@ def market_digest_text():
                     lines.append(f"• 1 {code} ({label}) = "
                                  f"{usd / fx[code]:,.0f} ကျပ်")
     except Exception as e:
-        print("FX fetch error:", e)
+        print("FX fetch error:", type(e).__name__)
     lines += ["", "⚠️ မှတ်ချက်: အချိန်နှင့်တပြေးညီ ဈေးပြောင်းလဲနိုင်ပါတယ်။"]
     return chr(10).join(lines) if len(lines) > 2 else ""
 
@@ -1478,7 +1367,7 @@ def main():
 
     print("=================================")
     print("MYANMAR AI NEWS AGENT STARTING")
-    print("Supabase history:", "ON" if supabase_enabled() else "OFF")
+    print("History:", "on" if supabase_enabled() else "off")
     print("=================================")
 
     for source_name, rss_url, last_file in SOURCES:
@@ -1486,7 +1375,7 @@ def main():
             process_feed(rss_url, last_file, source_name)
         except Exception as e:
             # One broken source must not stop the others.
-            print(source_name, "feed error:", type(e).__name__, e)
+            print(source_name, "feed error:", type(e).__name__)
 
     maybe_send_weather_alerts()
     maybe_send_matpe_morning()
