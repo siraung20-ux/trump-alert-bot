@@ -1,7 +1,4 @@
--- AI News Agent — Supabase schema (Phase 1: history + duplicate detection)
--- Run this once in the Supabase SQL editor for your project.
--- The bot connects with the service-role key from GitHub Actions secrets,
--- so no public/anon access is granted here.
+-- News history schema.
 
 create extension if not exists pgcrypto;
 
