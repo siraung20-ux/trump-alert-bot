@@ -7,6 +7,7 @@ import time
 import hashlib
 import ipaddress
 import socket
+import unicodedata
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -348,6 +349,25 @@ Burmese. Keep names unchanged. Burmese only, no explanations.
 # VALIDATE ANALYSIS
 # ==================================
 
+
+def has_foreign_script(text):
+    """True if text has letters outside Myanmar/Latin scripts.
+
+    AI translations occasionally leak characters from other scripts
+    (e.g. Chinese, Thai, Cyrillic) into the Burmese headline. Latin
+    names, digits, punctuation and emoji are fine.
+    """
+    for ch in text or "":
+        if not unicodedata.category(ch).startswith("L"):
+            continue
+        code = ord(ch)
+        if 0x1000 <= code <= 0x109F:  # Myanmar
+            continue
+        if code < 0x0250:  # Basic Latin + Latin-1 + Latin Extended-A/B
+            continue
+        return True
+    return False
+
 def validate_analysis(data):
 
     if not isinstance(data, dict):
@@ -404,6 +424,9 @@ def validate_analysis(data):
         importance = 1
 
     burmese_title = str(data.get("burmese_title", "") or "").strip()
+    if has_foreign_script(burmese_title):
+        # Reject so analyze_news retries the next provider.
+        raise ValueError("foreign script in Burmese translation")
 
     return {
         "market": market,

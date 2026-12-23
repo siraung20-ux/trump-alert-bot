@@ -170,6 +170,18 @@ class ProcessNewsTests(unittest.TestCase):
         tg.assert_not_called()
 
 
+
+class ForeignScriptGuardTests(unittest.TestCase):
+
+    def test_foreign_script_guard(self):
+        self.assertFalse(main.has_foreign_script("မြန်မာခေါင်းစဉ် Trump ၂၀၂၆"))
+        self.assertTrue(main.has_foreign_script("မြန်မာ中文"))
+        self.assertTrue(main.has_foreign_script("မြန်မာภาษาไทย"))
+        with self.assertRaises(ValueError):
+            main.validate_analysis({"burmese_title": "ခေါင်းစဉ်中文"})
+
+
+
 if __name__ == "__main__":
     unittest.main()
 
