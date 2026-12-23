@@ -8,6 +8,7 @@ import hashlib
 import ipaddress
 import socket
 import unicodedata
+from types import SimpleNamespace
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -1013,6 +1014,98 @@ def process_feed(rss_url, last_file, source_name):
 
 
 # ==================================
+# WATCHER GURU (Bluesky mirror of X)
+# ==================================
+# Watcher Guru has no official RSS and the X API is paid, but
+# their Bluesky account mirrors the same breaking posts and the
+# public API needs no key. Fail-soft: any error just skips.
+
+WATCHERGURU_API = (
+    "https://public.api.bsky.app/xrpc/"
+    "app.bsky.feed.getAuthorFeed?actor=watcher.guru&limit=20"
+)
+WATCHERGURU_FILE = "state/last_watcherguru.txt"
+
+
+def _watcherguru_entry(item):
+    """Convert one Bluesky feed item to a news entry, or None."""
+    if item.get("reason") is not None:  # repost
+        return None
+    post = item.get("post") or {}
+    record = post.get("record") or {}
+    if record.get("reply"):
+        return None
+    text = (record.get("text") or "").strip()
+    upper = text.upper()
+    if not (upper.startswith("JUST IN") or upper.startswith("BREAKING")):
+        return None
+    uri = post.get("uri") or ""
+    if not uri:
+        return None
+    rkey = uri.rsplit("/", 1)[-1]
+    link = f"https://bsky.app/profile/watcher.guru/post/{rkey}"
+    thumbs = []
+    embed = post.get("embed") or {}
+    for img in embed.get("images") or []:
+        url = img.get("fullsize") or img.get("thumb") or ""
+        if url:
+            thumbs.append({"url": url})
+            break
+    return SimpleNamespace(
+        title=text, link=link, summary=text,
+        published=record.get("createdAt", ""),
+        media_thumbnail=thumbs, _uri=uri,
+    )
+
+
+def process_watcherguru():
+    source_name = "⚡ WATCHER GURU"
+    try:
+        r = requests.get(WATCHERGURU_API, timeout=20)
+        r.raise_for_status()
+        items = (r.json() or {}).get("feed") or []
+        entries = [e for e in (_watcherguru_entry(i) for i in items) if e]
+        if not entries:
+            print(source_name, "No entries")
+            return
+        newest_uri = entries[0]._uri
+        last_id = get_last(WATCHERGURU_FILE)
+        if not last_id:
+            save_last(WATCHERGURU_FILE, newest_uri)
+            print("First Run:", source_name, "baseline saved")
+            return
+        if newest_uri == last_id:
+            print("No New News:", source_name)
+            return
+        new_posts, found_last = [], False
+        for entry in entries:
+            if entry._uri == last_id:
+                found_last = True
+                break
+            new_posts.append(entry)
+        if not found_last:
+            if supabase_enabled():
+                new_posts = new_posts[:MAX_BACKLOG_POSTS]
+            else:
+                save_last(WATCHERGURU_FILE, newest_uri)
+                print(source_name, "baseline reset, no flood")
+                return
+        new_posts.reverse()
+        if len(new_posts) > MAX_POSTS_PER_RUN:
+            new_posts = new_posts[-MAX_POSTS_PER_RUN:]
+        all_sent = True
+        for index, entry in enumerate(new_posts):
+            if index and AI_PACE_SECONDS > 0:
+                time.sleep(AI_PACE_SECONDS)
+            if not process_news(entry, source_name, ""):
+                all_sent = False
+        if all_sent and new_posts:
+            save_last(WATCHERGURU_FILE, newest_uri)
+            print(source_name, "Tracking Updated")
+    except Exception as e:
+        print(source_name, "Error:", type(e).__name__)
+
+# ==================================
 # ENTERTAINMENT: legal free-watch links
 # ==================================
 # Only official/legal free services are linked (no pirated
@@ -1399,6 +1492,11 @@ def main():
         except Exception as e:
             # One broken source must not stop the others.
             print(source_name, "feed error:", type(e).__name__)
+
+    try:
+        process_watcherguru()
+    except Exception as e:
+        print("WATCHER GURU error:", type(e).__name__)
 
     maybe_send_weather_alerts()
     maybe_send_matpe_morning()
