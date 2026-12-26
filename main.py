@@ -9,7 +9,7 @@ import ipaddress
 import socket
 import unicodedata
 from types import SimpleNamespace
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import requests
@@ -435,7 +435,8 @@ def validate_analysis(data):
         "sentiment": sentiment,
         "importance": importance,
         "impact": impact[:400],
-        "burmese_title": burmese_title[:500]
+        "burmese_title": burmese_title[:500],
+        "status": "ok",
     }
 
 
@@ -570,9 +571,13 @@ def analyze_news(title, summary=""):
         "market": False,
         "category": "other",
         "sentiment": "unclear",
-        "importance": 1,
+        # 0 = unknown. Never label unanalysed news as LOW importance:
+        # a breaking story must not look unimportant just because
+        # every AI provider happened to be down.
+        "importance": 0,
         "impact": "Analysis unavailable. All AI providers failed.",
-        "burmese_title": ""
+        "burmese_title": "",
+        "status": "unavailable",
     }
 
 
@@ -610,13 +615,15 @@ def format_analysis(result):
     }
 
     importance_map = {
+        0: "⚪ UNKNOWN",
         1: "🟢 LOW",
         2: "🟡 MEDIUM",
         3: "🔴 HIGH"
     }
 
-    if not result:
-        return "⚪ Analysis unavailable"
+    if not result or result.get("status") == "unavailable":
+        return ("⚪ Analysis unavailable\n"
+                "📝 AI analysis could not be completed for this item.")
 
     category = result["category"]
     sentiment = result["sentiment"]
@@ -625,7 +632,7 @@ def format_analysis(result):
     return (
         f"{categories.get(category, 'Other')}  •  "
         f"{sentiments.get(sentiment, '❔ Unclear')}  •  "
-        f"{importance_map.get(importance, '🟢 LOW')}\n"
+        f"{importance_map.get(importance, '⚪ UNKNOWN')}\n"
         f"📝 {result['impact']}"
     )
 
@@ -666,20 +673,62 @@ def extract_article_text(html_text, limit=6000):
     return text[:limit]
 
 
-def fetch_article_text(url):
-    if not _is_public_url(url):
-        print("Research: blocked URL")
-        return ""
+def fetch_article_text(url, max_redirects=3, max_bytes=500_000):
+    """Fetch an article, validating every redirect hop.
+
+    requests would otherwise follow a redirect from a public URL to a
+    private/internal address without re-checking it (SSRF). Redirects
+    are followed manually so each target passes _is_public_url, and
+    the body is streamed with a hard size cap instead of downloading
+    an unbounded response first.
+    """
+    current = url
     try:
-        r = requests.get(
-            url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; NewsAgent/1.0)"},
-            timeout=10,
-        )
-        if not r.ok:
-            print("Research fetch failed:", r.status_code)
-            return ""
-        return extract_article_text(r.text[:500_000])
+        for _ in range(max_redirects + 1):
+            if not _is_public_url(current):
+                print("Research: blocked URL")
+                return ""
+            r = requests.get(
+                current,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; NewsAgent/1.0)"},
+                timeout=10,
+                allow_redirects=False,
+                stream=True,
+            )
+            try:
+                if r.status_code in (301, 302, 303, 307, 308):
+                    location = r.headers.get("Location", "")
+                    if not location:
+                        return ""
+                    current = urljoin(current, location)
+                    continue
+                if not r.ok:
+                    print("Research fetch failed:", r.status_code)
+                    return ""
+                content_type = r.headers.get("Content-Type", "").lower()
+                if content_type and not any(
+                        kind in content_type for kind in
+                        ("text/html", "text/plain", "application/xhtml")):
+                    print("Research: unsupported content type")
+                    return ""
+                chunks = []
+                total = 0
+                for chunk in r.iter_content(chunk_size=16_384):
+                    if not chunk:
+                        continue
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total >= max_bytes:
+                        break
+                body = b"".join(chunks)[:max_bytes]
+                encoding = r.encoding or "utf-8"
+                return extract_article_text(
+                    body.decode(encoding, errors="replace"))
+            finally:
+                r.close()
+        print("Research: too many redirects")
+        return ""
     except Exception as e:
         print("Research fetch error:", type(e).__name__)
         return ""
@@ -762,6 +811,10 @@ def research_news(title, link):
 # ==================================
 
 def send_telegram(message, html_mode=False):
+    if html_mode:
+        message = truncate_telegram_html(message, 4096)
+    elif len(message or "") > 4096:
+        message = message[:4095] + "…"
 
     try:
         r = requests.post(
@@ -824,12 +877,77 @@ def valid_title(title):
 # ==================================
 
 
+_HTML_TOKEN_RE = re.compile(
+    r"<(/?)([a-zA-Z][a-zA-Z0-9]*)(?:\s[^>]*)?>|&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
+
+
+def truncate_telegram_html(text, limit=1024):
+    """Truncate Telegram HTML to `limit` visible characters.
+
+    Telegram counts caption length after entities are parsed, so tags
+    do not count. A plain [:1024] slice can cut through a tag or an
+    entity and make Telegram reject the whole photo post. This keeps
+    whole tags/entities, adds an ellipsis, and closes any open tags.
+    """
+    text = text or ""
+    visible = len(html.unescape(re.sub(r"<[^>]+>", "", text)))
+    if visible <= limit:
+        return text
+    budget = max(0, limit - 1)  # room for the ellipsis
+    out = []
+    open_tags = []
+    used = 0
+    pos = 0
+    for match in _HTML_TOKEN_RE.finditer(text):
+        plain = text[pos:match.start()]
+        if used + len(plain) > budget:
+            out.append(plain[:budget - used])
+            used = budget
+            pos = match.start()
+            break
+        out.append(plain)
+        used += len(plain)
+        token = match.group(0)
+        if token.startswith("<"):
+            closing, tag = match.group(1), match.group(2).lower()
+            if closing:
+                if tag in open_tags:
+                    while open_tags and open_tags[-1] != tag:
+                        out.append(f"</{open_tags.pop()}>")
+                    if open_tags:
+                        open_tags.pop()
+                out.append(token)
+            else:
+                open_tags.append(tag)
+                out.append(token)
+        else:  # entity counts as one visible character
+            if used + 1 > budget:
+                pos = match.start()
+                break
+            out.append(token)
+            used += 1
+        pos = match.end()
+        if used >= budget:
+            break
+    else:
+        plain = text[pos:]
+        if used + len(plain) > budget:
+            out.append(plain[:budget - used])
+        else:
+            out.append(plain)
+    out.append("…")
+    for tag in reversed(open_tags):
+        out.append(f"</{tag}>")
+    return "".join(out)
+
+
 def send_telegram_photo(photo_url, caption):
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
             json={"chat_id": CHANNEL_ID, "photo": photo_url,
-                  "caption": caption[:1024], "parse_mode": "HTML"},
+                  "caption": truncate_telegram_html(caption, 1024),
+                  "parse_mode": "HTML"},
             timeout=30)
         print("Telegram photo:", r.status_code)
         return r.ok
@@ -1172,12 +1290,24 @@ WEATHER_CODES = {
 SEVERE_CODES = {65, 82, 95, 96, 99}
 
 
-def fetch_weather(lat, lon, days=7):
+WEATHER_CHECK_FILE = "state/last_weather_check.txt"
+WEATHER_CHECK_INTERVAL_SECONDS = 55 * 60
+
+
+def fetch_weather_all(days=7):
+    """All cities in ONE Open-Meteo request.
+
+    The old per-city loop made 15 requests on every 5-minute run
+    (4,320/day). Open-Meteo accepts comma-separated coordinates and
+    returns one result per location, in request order.
+    Returns {english_city_name: daily_dict}; {} on failure.
+    """
     try:
         r = requests.get(
             "https://api.open-meteo.com/v1/forecast",
             params={
-                "latitude": lat, "longitude": lon,
+                "latitude": ",".join(str(lat) for _, lat, _ in WEATHER_CITIES),
+                "longitude": ",".join(str(lon) for _, _, lon in WEATHER_CITIES),
                 "daily": "weather_code,temperature_2m_max,"
                          "temperature_2m_min,"
                          "precipitation_probability_max,"
@@ -1189,11 +1319,48 @@ def fetch_weather(lat, lon, days=7):
         )
         if r.status_code != 200:
             print("Weather API error:", r.status_code)
-            return None
-        return r.json().get("daily")
+            return {}
+        payload = r.json()
+        if isinstance(payload, dict):
+            payload = [payload]
+        data = {}
+        for (name, _, _), item in zip(WEATHER_CITIES, payload):
+            daily = (item or {}).get("daily")
+            if daily:
+                data[name.split()[-1]] = daily
+        return data
     except Exception as e:
         print("Weather fetch error:", type(e).__name__)
-        return None
+        return {}
+
+
+def _weather_check_due(now):
+    """True if the severe-weather check has not run in ~an hour.
+
+    Daily severe-weather codes do not change every 5 minutes, so
+    polling on every run only burns API quota. The timestamp lives in
+    a state file the workflow already commits (state/last_*.txt).
+    """
+    try:
+        with open(WEATHER_CHECK_FILE, encoding="utf-8") as fh:
+            last = datetime.fromisoformat(fh.read().strip())
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        elapsed = (now - last).total_seconds()
+        return elapsed >= WEATHER_CHECK_INTERVAL_SECONDS
+    except Exception:
+        return True
+
+
+def _mark_weather_checked(now):
+    try:
+        directory = os.path.dirname(WEATHER_CHECK_FILE)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(WEATHER_CHECK_FILE, "w", encoding="utf-8") as fh:
+            fh.write(now.isoformat())
+    except Exception as e:
+        print("Weather check state error:", type(e).__name__)
 
 
 def _weather_icon(code):
@@ -1204,11 +1371,7 @@ def _weather_icon(code):
 def weather_digest_text():
     """Compact weather block: big three detailed, the rest in
     two short lines, 7-day outlook for Yangon only."""
-    data = {}
-    for name, lat, lon in WEATHER_CITIES:
-        d = fetch_weather(lat, lon)
-        if d:
-            data[name.split()[-1]] = d
+    data = fetch_weather_all(days=7)
     if not data:
         return ""
     lines = ["", "🌦 WEATHER — ဒီနေ့", "━━━━━━━━━━━━━━━"]
@@ -1269,14 +1432,22 @@ def matpe_digest_text():
 
 def maybe_send_weather_alerts(now=None):
     """Severe weather (storm/heavy rain/strong wind) alert,
-    at most once per city per day."""
+    at most once per city per day. Checked about hourly, not on
+    every 5-minute run."""
     if not supabase_enabled():
         return False
     now = now or datetime.now(DIGEST_TZ)
+    if not _weather_check_due(now):
+        return False
+    data = fetch_weather_all(days=1)
+    if not data:
+        # Do not mark checked: retry on the next run.
+        return False
+    _mark_weather_checked(now)
     date_label = now.strftime("%Y-%m-%d")
     alerts = []
     for name, lat, lon in WEATHER_CITIES:
-        d = fetch_weather(lat, lon, days=1)
+        d = data.get(name.split()[-1])
         if not d:
             continue
         code = d["weather_code"][0]

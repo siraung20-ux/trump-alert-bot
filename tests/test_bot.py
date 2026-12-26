@@ -87,7 +87,12 @@ class AnalysisTests(unittest.TestCase):
                 mock.patch.object(main, "analyze_openrouter", fail):
             result = main.analyze_news("Title", "Summary")
         self.assertFalse(result["market"])
-        self.assertEqual(result["importance"], 1)
+        # Unknown, never LOW: unanalysed news is not unimportant news.
+        self.assertEqual(result["importance"], 0)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertNotIn("LOW", main.format_analysis(result))
+        self.assertIn("Analysis unavailable",
+                      main.format_analysis(result))
 
 
 class SupabaseOffTests(unittest.TestCase):
@@ -326,6 +331,10 @@ class DigestTests(unittest.TestCase):
                 mock.patch.object(main, "is_duplicate", return_value=False), \
                 mock.patch.object(main, "fetch_recent_news",
                                   return_value=self.rows()), \
+                mock.patch.object(main, "weather_digest_text",
+                                  return_value=""), \
+                mock.patch.object(main, "market_digest_text",
+                                  return_value=""), \
                 mock.patch.object(main, "send_telegram",
                                   return_value=True) as send, \
                 mock.patch.object(main, "record_news",
@@ -354,7 +363,8 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(urls), len(set(urls)))
         self.assertEqual(len(files), len(set(files)))
-        self.assertEqual(len(main.SOURCES), 9)
+        # 13 RSS sources; Watcher Guru is the 14th, via Bluesky.
+        self.assertEqual(len(main.SOURCES), 13)
 
 
 class SupabaseUrlTests(unittest.TestCase):
@@ -392,3 +402,87 @@ class MessageFormatTests(unittest.TestCase):
         self.assertIn("<b>A &lt;b&gt; &amp; B</b>", m)
         self.assertIn("<blockquote>", m)
         self.assertIn('href="https://example.com/?a=1&amp;b=2"', m)
+
+
+class StabilityFixTests(unittest.TestCase):
+    def test_caption_truncate_closes_tags_and_counts_visible(self):
+        caption = ("<b>" + "A &amp; " * 400 + "</b>\n"
+                   "<blockquote>research</blockquote>")
+        out = main.truncate_telegram_html(caption, 1024)
+        visible = main.html.unescape(
+            main.re.sub(r"<[^>]+>", "", out))
+        self.assertLessEqual(len(visible), 1024)
+        self.assertTrue(out.endswith("</b>"))
+        self.assertNotIn("&am…", out)
+        short = "<b>short</b>"
+        self.assertEqual(main.truncate_telegram_html(short), short)
+
+    def test_weather_all_cities_one_request(self):
+        daily = {"weather_code": [0], "temperature_2m_max": [32],
+                 "temperature_2m_min": [22],
+                 "precipitation_probability_max": [0],
+                 "wind_speed_10m_max": [10], "time": ["2026-12-26"]}
+        payload = [{"daily": daily} for _ in main.WEATHER_CITIES]
+        response = mock.Mock(status_code=200)
+        response.json.return_value = payload
+        with mock.patch.object(main.requests, "get",
+                               return_value=response) as get:
+            data = main.fetch_weather_all(days=1)
+        get.assert_called_once()
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(len(params["latitude"].split(",")),
+                         len(main.WEATHER_CITIES))
+        self.assertIn("Yangon", data)
+        self.assertEqual(len(data), len(main.WEATHER_CITIES))
+
+    def test_weather_alert_check_is_hourly(self):
+        from datetime import datetime, timedelta
+        now = datetime(2026, 12, 26, 12, 0, tzinfo=main.DIGEST_TZ)
+        daily = {"weather_code": [0], "wind_speed_10m_max": [10]}
+        data = {name.split()[-1]: daily
+                for name, _, _ in main.WEATHER_CITIES}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "last_weather_check.txt")
+            with mock.patch.object(main, "WEATHER_CHECK_FILE", state), \
+                    mock.patch.object(main, "supabase_enabled",
+                                      return_value=True), \
+                    mock.patch.object(main, "fetch_weather_all",
+                                      return_value=data) as fetch:
+                self.assertFalse(main.maybe_send_weather_alerts(now))
+                fetch.assert_called_once()
+                # 5 minutes later: no new API call.
+                self.assertFalse(main.maybe_send_weather_alerts(
+                    now + timedelta(minutes=5)))
+                fetch.assert_called_once()
+                # An hour later: checks again.
+                self.assertFalse(main.maybe_send_weather_alerts(
+                    now + timedelta(minutes=61)))
+                self.assertEqual(fetch.call_count, 2)
+
+    def test_redirect_to_private_url_blocked(self):
+        redirect = mock.Mock(status_code=302, ok=False,
+                             headers={"Location": "http://127.0.0.1/admin"})
+        with mock.patch.object(
+                main, "_is_public_url",
+                side_effect=lambda u: "127.0.0.1" not in u), \
+                mock.patch.object(main.requests, "get",
+                                  return_value=redirect) as get:
+            self.assertEqual(
+                main.fetch_article_text("https://example.com/a"), "")
+        get.assert_called_once()
+
+    def test_redirect_to_public_url_followed(self):
+        redirect = mock.Mock(
+            status_code=301, ok=False,
+            headers={"Location": "https://example.com/final"})
+        page = mock.Mock(status_code=200, ok=True,
+                         headers={"Content-Type": "text/html"},
+                         encoding="utf-8")
+        page.iter_content.return_value = [
+            b"<html><body><p>Real article fact.</p></body></html>"]
+        with mock.patch.object(main, "_is_public_url",
+                               return_value=True), \
+                mock.patch.object(main.requests, "get",
+                                  side_effect=[redirect, page]):
+            text = main.fetch_article_text("https://example.com/a")
+        self.assertIn("Real article fact.", text)
