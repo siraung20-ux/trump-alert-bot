@@ -53,6 +53,10 @@ SOURCES = [
      "state/last_tech.txt"),
     ("🤖 AI NEWS", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
      "state/last_ai.txt"),
+    # Myanmar Now English feed: headline + summary + link only,
+    # Burmese translation/analysis via the normal AI pipeline.
+    ("🇲🇲 MYANMAR NOW", "https://myanmar-now.org/en/feed/",
+     "state/last_myanmarnow.txt"),
 ]
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
