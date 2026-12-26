@@ -363,8 +363,9 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(urls), len(set(urls)))
         self.assertEqual(len(files), len(set(files)))
-        # 13 RSS sources; Watcher Guru is the 14th, via Bluesky.
-        self.assertEqual(len(main.SOURCES), 13)
+        # 14 RSS sources; Watcher Guru is the 15th, via Bluesky.
+        self.assertEqual(len(main.SOURCES), 14)
+        self.assertIn("🇲🇲 MYANMAR NOW", names)
 
 
 class SupabaseUrlTests(unittest.TestCase):
